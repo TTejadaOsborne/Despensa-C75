@@ -172,7 +172,8 @@ export const DEFAULT_IGNORED = [
   "aceite de oliva", "aceite", "sal", "sal comun", "pimienta", "pimienta negra",
   "especias", "hierbas aromaticas", "levadura", "levadura quimica", "vinagre",
   "canela", "eneldo", "eneldo seco", "cilantro", "perejil", "mostaza", "oregano",
-  "comino", "azafran", "pimenton"
+  "comino", "azafran", "pimenton", "pimienta blanca", "tomillo", "romero", "laurel",
+  "curry", "ketchup"
 ];
 
 export function isIgnoredIngredient(name, ignoredList) {

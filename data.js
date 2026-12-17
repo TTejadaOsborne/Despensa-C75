@@ -39,7 +39,9 @@ export const UNIT_MAP = Object.fromEntries(UNITS.map(u => [u.id, u]));
 
 export const MEAL_SLOTS = [
   { id: "desayuno", label: "Desayuno", color: "#E8A33D" },
+  { id: "media", label: "Media mañana", color: "#C9A227", optional: true },
   { id: "comida", label: "Comida", color: "#2F5233" },
+  { id: "merienda", label: "Merienda", color: "#B5651D", optional: true },
   { id: "cena", label: "Cena", color: "#4A5C8A" }
 ];
 
@@ -102,6 +104,7 @@ export async function addRecipe(r) {
     ingredients: r.ingredients || [], // [{productId, name, qty}]
     notes: r.notes || "",
     url: r.url || "",
+    minutes: r.minutes ?? null,
     updatedAt: serverTimestamp()
   });
 }

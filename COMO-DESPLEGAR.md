@@ -430,3 +430,64 @@ La ficha de editar compra ahora permite ademas cambiar cantidades, quitar produc
 Al guardar, el inventario se ajusta solo por la diferencia entre lo que habia antes y lo nuevo, igual que el Modificar de las comidas cocinadas. No se vuelve a sumar todo desde cero.
 
 Los articulos de compras muy antiguas sin productId vinculado se muestran marcados como no ajustable, porque no hay forma de saber a que producto correspondian.
+
+---
+
+## Datos sensibles (plan de dieta): login solo ahí
+
+La despensa funciona sin login. Solo la futura sección de nutrición pedirá correo y contraseña (una vez por móvil; la sesión se queda guardada).
+
+**Antes de subir datos de dieta:**
+1. Firebase Console → Authentication → Sign-in method → activa Correo electrónico/contraseña.
+2. Authentication → Users → Add user: crea tu usuario y el de tu mujer. Apunta los UID.
+3. Firestore → Reglas, pega esto (cambia los UID) y Publicar:
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /diet/{doc=**} {
+      allow read, write: if request.auth != null
+        && request.auth.uid in ["UID_TOMAS", "UID_PAREJA"];
+    }
+    match /{coll}/{doc=**} {
+      allow read, write: if coll != "diet";
+    }
+  }
+}
+```
+
+Límites: el resto de la despensa sigue abierto a quien conozca el proyecto (podría borrar datos; por eso existe "Exportar copia"). El repo es público: los datos de dieta irán solo a Firestore, nunca a GitHub.
+
+**Estado real hoy:** la pestaña Plan guarda el plan en las colecciones `recipes` y `state/plan`, que siguen con reglas abiertas como el resto de la despensa (no usa la colección protegida `diet` ni pide login). Es lo que acordamos porque no compartís nada confidencial. Si algún día quieres protegerlo, habría que mover esos datos a `diet` y añadir el login a la pestaña; avísame y lo hago.
+
+---
+
+## Pestaña Plan (plan del nutricionista)
+
+1. Sube a GitHub los ficheros nuevos/cambiados: `plan.js`, `app.js`, `data.js`, `index.html`, `style.css`, `service-worker.js`.
+2. Abre la app → pestaña **Plan** → **Cargar plan** → elige `plan-271126.json` (el fichero del plan NO va a GitHub; solo lo cargas desde el móvil).
+3. Revisa el enlace de cada ingrediente con tu inventario (puedes cambiarlo) y confirma. Los productos nuevos se crean con stock 0, en gramos (ml los líquidos).
+4. Desde Plan: **Al calendario** (rellena el Menú desde la fecha que elijas como Día 1) y **Compra** (suma ingredientes, resta tu stock y manda lo que falte a la lista de la compra).
+
+Notas: el plan no incluye peso ni objetivos, solo platos, ingredientes y recetas. Aceite, sal, especias y similares se guardan como "no se mide".
+
+
+---
+
+## Plan v2: alternativas con receta y nuevo formato (DietoPro)
+
+**Qué cambia en la app**
+- Ficha del plato a pantalla completa con pestañas **Ingredientes | Preparación**, chips "Para 1 persona" y minutos, y tarjeta aparte "Valora este plato" (tus estrellas).
+- Botón fijo **Intercambiar plato** → pantalla **Cambiar plato** con buscador y la lista de alternativas del plato. Al tocar una alternativa ves su receta y confirmas el cambio con el mismo botón.
+- Menú ☰ de la ficha: Editar receta, Añadir a la compra, Quitar del plan.
+- Editar receta ahora tiene campo de **tiempo (minutos)** y conserva los gramos y medidas caseras del plan.
+- Si un plato (o una alternativa) pertenece a una lista, el cambio siempre te ofrece esa misma lista, estés en el plato base o en una alternativa ya elegida.
+
+**Cómo actualizar**
+1. Sube a GitHub (reemplazando los existentes): `index.html` (lleva la pestaña Plan), `app.js`, `data.js`, `plan.js`, `pdf-import.js`, `style.css`, `service-worker.js` (cache v4, para que el móvil recoja los cambios; si no, cierra y abre la app dos veces).
+2. Pestaña **Plan** → "Volver a cargar el plan (fichero)" → elige `plan-271126.json` (no va a GitHub).
+3. Deja **desmarcado** "Reemplazar plan y recetas ya cargados": así solo se añaden los platos y alternativas nuevos, se enlazan las listas y se rellenan minutos y recetas vacías. Tus valoraciones y cambios en recetas ya cargadas no se tocan. Márcalo solo si quieres volver al estado original de DietoPro.
+4. En la lista de ingredientes aparecen **primero los que no encuentra en tu inventario** ("Crear producto"). Revísalos: si ya tienes ese producto con otro nombre, elígelo en el desplegable. Aceite, sal, especias y similares van marcados "No medir" por defecto (si quieres que el aceite cuente en la compra, cámbialo ahí).
+
+**Contenido del fichero v2:** 137 platos; los 24 del plan de la semana más 79 alternativas de la comida del día 1 (con ingredientes, pasos y tiempo) y 35 alternativas del desayuno (solo nombre). Las demás comidas (media mañana, merienda, cena, resto de días) aún no tienen lista de alternativas cargada.

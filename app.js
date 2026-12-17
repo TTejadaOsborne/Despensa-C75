@@ -10,8 +10,9 @@ import {
   extractWeeklyMenuFromPdf
 } from "./pdf-import.js";
 import {
-  db, doc, setDoc, onSnapshot, updateDoc
+  db, doc, setDoc, onSnapshot, updateDoc, logout
 } from "./firebase-config.js";
+import { initPlan } from "./plan.js";
 
 // ---------- Estado local (reflejo de Firestore, actualizado por listeners) ----------
 let products = [];
@@ -79,6 +80,15 @@ function clearShoppingCheckedFor(ids) {
   ids.forEach(id => { delete nextChecked[id]; delete nextQty[id]; });
   setDoc(shoppingDocRef, { checked: nextChecked, qty: nextQty }, { merge: false });
 }
+
+// ---------- Plan semanal (plan.js) ----------
+const planApi = initPlan({
+  $, $$, escapeHtml, fmtNum, unitOf, openConfirm, closeSheet,
+  getProducts: () => products, getRecipes: () => recipes,
+  getSlotData, setMealSlot, addProduct, updateProduct,
+  openRecipeEditor: r => openRecipeEditor(r),
+  setShoppingQtyMany: obj => setDoc(shoppingDocRef, { qty: { ...shoppingQty, ...obj } }, { merge: true })
+});
 
 // ---------- Listeners ----------
 listenProducts(items => { products = items; syncFlags.products = true; renderAll(); });
@@ -221,9 +231,7 @@ function openWeekView() {
         <div class="week-table">
           <div class="week-row week-head">
             <div class="week-day"></div>
-            <div>Desayuno</div>
-            <div>Comida</div>
-            <div>Cena</div>
+            ${MEAL_SLOTS.map(s => `<div>${s.label.split(" ")[0]}</div>`).join("")}
           </div>
           ${Array.from({ length: 7 }, (_, i) => mondayOffset + i).map(offset => {
             const dateStr = dateStrFor(offset);
@@ -602,8 +610,10 @@ function renderMenu() {
   $$(".day-tab").forEach(b => b.addEventListener("click", () => { selectedDayOffset = Number(b.dataset.offset); renderMenu(); scrollToSelectedDay(); }));
   const dateStr = dateStrFor(selectedDayOffset);
   let html = "";
+  const hiddenOptional = [];
   MEAL_SLOTS.forEach(slot => {
     const { dishes, cooked } = getSlotData(dateStr, slot.id);
+    if (slot.optional && !dishes.length && !cooked) { hiddenOptional.push(slot); return; }
 
     if (cooked) {
       // ---- Franja ya confirmada: resumen fijo, sin edición directa ----
@@ -711,6 +721,9 @@ function renderMenu() {
         </div>
       </div>`;
   });
+  if (hiddenOptional.length) {
+    html += `<div class="meal-actions" style="margin:4px 0 12px;">${hiddenOptional.map(s => `<button class="add-dish-link" data-act="edit-meal" data-slot="${s.id}">+ ${s.label}</button>`).join("")}</div>`;
+  }
   $("#menuBody").innerHTML = html;
 
   $$('[data-act="edit-meal"]').forEach(b => b.addEventListener("click", () => {
@@ -1177,6 +1190,7 @@ function openRecipeEditor(recipe, onSaved) {
   let currentName = recipe?.name || "";
   let currentUrl = recipe?.url || "";
   let currentNotes = recipe?.notes || "";
+  let currentMinutes = recipe?.minutes ?? "";
   let urlOpen = !!currentUrl;
   let notesOpen = !!currentNotes;
 
@@ -1187,6 +1201,7 @@ function openRecipeEditor(recipe, onSaved) {
         <div class="sheet">
           <h3>${editing ? "Editar receta" : "Nueva receta"}</h3>
           <input type="text" id="re-name" class="re-name-input" value="${escapeHtml(currentName)}" placeholder="Nombre de la receta">
+          <div class="field" style="margin-top:10px;"><label for="re-min">⏱ Tiempo de preparación (minutos)</label><input type="number" id="re-min" min="0" step="1" inputmode="numeric" value="${currentMinutes}" placeholder="Opcional"></div>
 
           ${urlOpen
             ? `<div class="field"><input type="text" id="re-url" value="${escapeHtml(currentUrl)}" placeholder="https://enlace a la receta"></div>`
@@ -1248,6 +1263,7 @@ function openRecipeEditor(recipe, onSaved) {
     $("#re-cancel").addEventListener("click", closeSheet);
     $("#ov2").addEventListener("click", e => { if (e.target.id === "ov2") closeSheet(); });
     $("#re-name").addEventListener("input", e => { currentName = e.target.value; });
+    $("#re-min").addEventListener("input", e => { currentMinutes = e.target.value; });
 
     $("#re-openUrl")?.addEventListener("click", () => { urlOpen = true; render(); $("#re-url").focus(); });
     $("#re-url")?.addEventListener("input", e => { currentUrl = e.target.value; });
@@ -1299,14 +1315,28 @@ function openRecipeEditor(recipe, onSaved) {
         .filter(([pid, amt]) => !unmeasured[pid] && amt !== "" && amt != null && Number(amt) > 0)
         .map(([pid, amt]) => {
           const p = products.find(x => x.id === pid);
-          return { productId: pid, name: p ? p.name : "", amount: Number(amt) };
+          const prev = (recipe?.ingredients || []).find(x => x.productId === pid);
+          const out = { productId: pid, name: p ? p.name : "", amount: Number(amt) };
+          // conserva (o recalcula) los gramos y la medida casera del plan para que la ficha siga mostrándolos
+          let grams = prev?.grams;
+          if (p?.unit === "g" || p?.unit === "ml") grams = Number(amt);
+          else if (p?.unit === "kg" || p?.unit === "l") grams = Number(amt) * 1000;
+          if (grams != null) out.grams = grams;
+          if (prev?.measure) out.measure = prev.measure;
+          if (prev?.units != null) out.units = prev.units;
+          if (p?.unit) out.unit = p.unit;
+          return out;
         });
       const unmeasuredIng = Object.keys(unmeasured).map(pid => {
         const p = products.find(x => x.id === pid);
-        return { productId: pid, name: p ? p.name : "", amount: null, unmeasured: true };
+        const prev = (recipe?.ingredients || []).find(x => x.productId === pid);
+        const out = { productId: pid, name: p ? p.name : "", amount: null, unmeasured: true };
+        if (prev?.grams != null) out.grams = prev.grams;
+        if (prev?.measure) out.measure = prev.measure;
+        return out;
       });
       const cleanIng = [...linked, ...unmeasuredIng];
-      const patch = { name, ingredients: cleanIng, notes: currentNotes.trim(), url: currentUrl.trim() };
+      const patch = { name, ingredients: cleanIng, notes: currentNotes.trim(), url: currentUrl.trim(), minutes: currentMinutes === "" || currentMinutes == null ? null : Number(currentMinutes) };
       if (editing) {
         await updateRecipe(recipe.id, patch);
         closeSheet();
@@ -2230,6 +2260,7 @@ $("#histList").addEventListener("click", e => {
 // ==================================================================
 // BANNER DE RECORDATORIOS (descongelar)
 // ==================================================================
+
 $("#btnExportBackup").addEventListener("click", () => {
   const data = {
     exportedAt: new Date().toISOString(),
@@ -2274,5 +2305,6 @@ function renderAll() {
   renderMenu();
   renderCompra();
   renderHistorial();
+  planApi.render();
 }
 renderAll();

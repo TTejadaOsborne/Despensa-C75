@@ -17,6 +17,13 @@ const COUNT_UNITS = ["ud", "bolsa", "bote", "paquete"];
 
 const PLATE_ICON = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="2.6"/><path d="M3.5 4v5.5a1.6 1.6 0 0 0 1.6 1.6H6V20M5.2 4v5M7 4v5M20.5 4c-1.6 1.2-2.5 3.2-2.5 5.5V13h2.5V20"/></svg>`;
 
+const svg = (inner, w = 20) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+const ICON_BACK = svg(`<path d="M15 5l-7 7 7 7"/>`, 26);
+const ICON_MENU = svg(`<path d="M4 7h16M4 12h16M4 17h16"/>`, 26);
+const ICON_PERSON = svg(`<circle cx="12" cy="8" r="3.6"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/>`);
+const ICON_CLOCK = svg(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`);
+const ICON_SWAP = svg(`<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>`, 22);
+
 export function initPlan(ctx) {
   const { $, $$, escapeHtml, fmtNum, unitOf, openConfirm, closeSheet } = ctx;
   let plan = null;
@@ -110,48 +117,121 @@ export function initPlan(ctx) {
       <div class="plan-foot"><button class="mini-link" id="plan-reimport">Volver a cargar el plan (fichero)</button></div>`;
     $$(".plan-chip").forEach(b => b.addEventListener("click", () => { planDay = Number(b.dataset.day); render(); }));
     $$(".plan-dish").forEach(b => b.addEventListener("click", () => openDishSheet(b.dataset.slot, Number(b.dataset.idx))));
-    $$(".plan-add").forEach(b => b.addEventListener("click", () => openSwapSheet(b.dataset.slot, null)));
+    $$(".plan-add").forEach(b => b.addEventListener("click", () => showSwap(b.dataset.slot, null)));
     $("#plan-apply").addEventListener("click", () => openApplySheet());
     $("#plan-shop").addEventListener("click", () => openShopSheet());
     $("#plan-reimport").addEventListener("click", () => openImportSheet());
   }
 
-  // ---------- Ficha de plato ----------
-  function openDishSheet(slot, idx) {
-    const id = dayData(planDay)?.slots?.[slot]?.[idx];
-    const r = recipeById(id);
-    if (!r) return;
-    const products = ctx.getProducts();
-    const ingRows = (r.ingredients || []).map(i => {
-      const p = i.productId ? products.find(x => x.id === i.productId) : null;
-      let stock = "";
-      if (p && i.amount != null && !i.unmeasured) {
-        const have = Number(p.stock) || 0;
-        stock = have >= i.amount ? `<span class="plan-ok">✓ tienes ${fmtNum(have)} ${unitOf(p).short}</span>` : `<span class="plan-low">te faltan ${fmtNum(Math.round((i.amount - have) * 100) / 100)} ${unitOf(p).short}</span>`;
-      } else if (i.unmeasured) stock = `<span class="plan-soft">no se mide</span>`;
-      return `<div class="plan-ing"><div><b>${escapeHtml(i.name)}</b> <span class="plan-soft">${fmtNum(i.grams)} g${i.measure ? " · " + escapeHtml(i.measure) : ""}</span></div><div>${stock}</div></div>`;
-    }).join("") + (r.extras || []).map(i => `<div class="plan-ing"><div><b>${escapeHtml(i.name)}</b> <span class="plan-soft">${fmtNum(i.grams)} g${i.measure ? " · " + escapeHtml(i.measure) : ""}</span></div><div><span class="plan-soft">no se mide</span></div></div>`).join("");
-    const steps = (r.notes || "").split("\n").filter(Boolean).map(s => `<p>${escapeHtml(s)}</p>`).join("");
+  // ---------- Pantallas a pantalla completa (estilo DietoPro) ----------
+  const stripNum = t => String(t).replace(/^\s*\d+[.)]\s*/, "");
+  const stepsOf = r => (r.notes || "").split("\n").map(stripNum).map(s => s.trim()).filter(Boolean);
+  const gramsLabel = i => i.grams != null ? `${fmtNum(i.grams)} g` : (i.amount != null ? `${fmtNum(i.amount)} ${i.unit || ""}`.trim() : "");
+
+  function openScreen({ title, body, footer, onBack, menu }) {
     $("#modalRoot").innerHTML = `
-      <div class="overlay" id="ovPD"><div class="sheet plan-sheet">
-        <h3 class="plan-title">${escapeHtml(r.name)}</h3>
-        <div class="plan-sec">Ingredientes (1 persona)</div>${ingRows}
-        ${steps ? `<div class="plan-sec">Receta</div><div class="plan-steps">${steps}</div>` : ""}
-        <div class="sheet-actions" style="margin-top:16px;flex-wrap:wrap;">
-          <button class="btn btn-secondary" id="pd-swap">Cambiar plato</button>
-          <button class="btn btn-secondary" id="pd-edit">Editar receta</button>
-        </div>
-        <div class="sheet-actions">
-          <button class="btn btn-secondary" id="pd-del" style="color:var(--danger);">Quitar</button>
-          <button class="btn btn-primary" id="pd-shop">Añadir a la compra</button>
-        </div>
-      </div></div>`;
-    $("#ovPD").addEventListener("click", e => { if (e.target.id === "ovPD") closeSheet(); });
-    $("#pd-swap").addEventListener("click", () => openSwapSheet(slot, idx));
-    $("#pd-edit").addEventListener("click", () => { closeSheet(); ctx.openRecipeEditor(r); });
-    $("#pd-del").addEventListener("click", () => { removeFromPlan(slot, idx); closeSheet(); });
-    $("#pd-shop").addEventListener("click", () => openShopSheet([id]));
+      <div class="plan-screen" id="ovPS">
+        <header class="plan-bar">
+          <button class="plan-bar-btn" id="ps-back" aria-label="Volver">${ICON_BACK}</button>
+          <div class="plan-bar-title">${escapeHtml(title)}</div>
+          ${menu ? `<button class="plan-bar-btn" id="ps-menu" aria-label="Más opciones">${ICON_MENU}</button>` : `<span class="plan-bar-btn"></span>`}
+        </header>
+        <div class="plan-scroll" id="ps-scroll">${body}</div>
+        ${footer ? `<div class="plan-foot-bar">${footer}</div>` : ""}
+      </div>`;
+    $("#ps-back").addEventListener("click", onBack || closeSheet);
   }
+
+  // Plato base de una lista de alternativas: el propio plato, aquel del que es alternativa, o el que lo lista
+  function baseOf(r) {
+    if (!r) return null;
+    if (r.altFor) return recipeById(r.altFor) || null;
+    if ((r.alternatives || []).length) return r;
+    return ctx.getRecipes().find(x => (x.alternatives || []).includes(r.id)) || null;
+  }
+
+  // mode "plan": plato del día (valoración + menú); mode "preview": alternativa antes de confirmar el cambio
+  function showDish({ id, slot, idx, mode, tab = "ing", from }) {
+    const r = recipeById(id);
+    if (!r) return closeSheet();
+    const products = ctx.getProducts();
+    const steps = stepsOf(r);
+    const hasPrep = steps.length > 0 || !!r.tip;
+    const curTab = hasPrep ? tab : "ing";
+    const row = (i, extra) => `
+      <div class="plan-ing">
+        <div class="plan-ing-name">${escapeHtml(i.name)}${i.measure ? `<small>${escapeHtml(i.measure)}</small>` : ""}${extra ? `<small>${extra}</small>` : ""}</div>
+        <div class="plan-ing-g">${gramsLabel(i)}</div>
+      </div>`;
+    let content;
+    if (curTab === "ing") {
+      const rows = (r.ingredients || []).map(i => {
+        const p = i.productId ? products.find(x => x.id === i.productId) : null;
+        let stock = "";
+        if (p && i.amount != null && !i.unmeasured) {
+          const have = Number(p.stock) || 0;
+          stock = have >= i.amount ? `<span class="plan-ok">✓ tienes ${fmtNum(have)} ${unitOf(p).short}</span>` : `<span class="plan-low">te faltan ${fmtNum(Math.round((i.amount - have) * 100) / 100)} ${unitOf(p).short}</span>`;
+        }
+        return row(i, stock);
+      }).join("") + (r.extras || []).map(i => row(i, "no se mide")).join("");
+      content = rows || `<div class="plan-none" style="padding-left:0;">Este plato todavía no tiene receta cargada.</div>`;
+    } else {
+      content = steps.map((t, n) => `<div class="plan-step"><span class="plan-step-n">${n + 1}</span><p>${escapeHtml(t)}</p></div>`).join("")
+        + (r.tip ? `<div class="plan-note" style="margin-top:6px;">${escapeHtml(r.tip)}</div>` : "");
+    }
+    const rating = Number(r.rating) || 0;
+    const body = `
+      ${r.photo ? `<div class="plan-hero" style="background-image:url('${escapeHtml(r.photo)}')"></div>` : ""}
+      <div class="plan-card2">
+        <h2 class="plan-h">${escapeHtml(r.name)}</h2>
+        <div class="plan-chips2">
+          <span class="plan-chip2">${ICON_PERSON}Para 1 persona</span>
+          ${r.minutes ? `<span class="plan-chip2">${ICON_CLOCK}${fmtNum(r.minutes)} min</span>` : ""}
+        </div>
+        ${hasPrep ? `<div class="plan-tabs"><button data-tab="ing" class="${curTab === "ing" ? "on" : ""}">Ingredientes</button><button data-tab="prep" class="${curTab === "prep" ? "on" : ""}">Preparación</button></div>` : `<div style="height:6px"></div>`}
+        <div class="plan-tabbody">${content}</div>
+      </div>
+      ${mode === "plan" ? `
+      <div class="plan-rate"><b>Valora este plato</b><span id="pd-stars">${[1, 2, 3, 4, 5].map(n => `<button class="plan-star" data-n="${n}" aria-label="${n} estrellas">${n <= rating ? "★" : "☆"}</button>`).join("")}</span></div>` : ""}`;
+    const footer = `<button class="plan-cta" id="pd-swap">${ICON_SWAP}Intercambiar plato</button>`;
+    const slotLabel = slot ? (PLAN_SLOTS.find(s => s.id === slot)?.label || "Plato") : "Plato";
+    const again = extra => showDish({ id, slot, idx, mode, tab: curTab, from, ...extra });
+    openScreen({
+      title: mode === "plan" ? slotLabel : "Cambiar plato",
+      body, footer,
+      menu: mode === "plan",
+      onBack: mode === "plan" ? closeSheet : () => showSwap(slot, idx, from)
+    });
+    $$(".plan-tabs button").forEach(b => b.addEventListener("click", () => again({ tab: b.dataset.tab })));
+    $$(".plan-star").forEach(b => b.addEventListener("click", async () => {
+      const n = Number(b.dataset.n);
+      await setDoc(doc(db, "recipes", id), { rating: n === rating ? 0 : n }, { merge: true });
+      again({});
+    }));
+    if (mode === "plan") {
+      $("#pd-swap").addEventListener("click", () => showSwap(slot, idx));
+      $("#ps-menu").addEventListener("click", e => {
+        e.stopPropagation();
+        if ($("#ps-pop")) return $("#ps-pop").remove();
+        $("#ovPS").insertAdjacentHTML("beforeend", `
+          <div class="plan-pop" id="ps-pop">
+            <button id="pd-edit">✏️ Editar receta</button>
+            <button id="pd-shop">🛒 Añadir a la compra</button>
+            <button id="pd-del" class="danger">🗑 Quitar del plan</button>
+          </div>`);
+        $("#pd-edit").addEventListener("click", () => { closeSheet(); ctx.openRecipeEditor(r); });
+        $("#pd-shop").addEventListener("click", () => openShopSheet([id]));
+        $("#pd-del").addEventListener("click", () => { removeFromPlan(slot, idx); closeSheet(); });
+      });
+      $("#ovPS").addEventListener("click", e => { if (!e.target.closest("#ps-pop, #ps-menu")) $("#ps-pop")?.remove(); });
+    } else {
+      $("#pd-swap").addEventListener("click", () => {
+        setSlot(slot, arr => { if (idx != null) arr[idx] = id; else arr.push(id); });
+        closeSheet();
+      });
+    }
+  }
+  const openDishSheet = (slot, idx) => showDish({ id: dayData(planDay)?.slots?.[slot]?.[idx], slot, idx, mode: "plan" });
 
   function setSlot(slot, mutate) {
     const days = JSON.parse(JSON.stringify(plan.days));
@@ -163,39 +243,59 @@ export function initPlan(ctx) {
   const removeFromPlan = (slot, idx) => setSlot(slot, arr => arr.splice(idx, 1));
 
   // ---------- Cambiar / añadir plato ----------
-  function openSwapSheet(slot, idx) {
-    let q = "";
+  function showSwap(slot, idx, state = {}) {
+    let q = state.q || "";
     const slotLabel = PLAN_SLOTS.find(s => s.id === slot).label;
-    const draw = () => {
+    const cur = idx != null ? dayData(planDay)?.slots?.[slot]?.[idx] : null;
+    const curR = cur ? recipeById(cur) : null;
+    const base = baseOf(curR);
+    const altIds = base ? [base.id, ...(base.alternatives || []).filter(x => x !== base.id)] : [];
+    const hasAlts = altIds.length > 1;
+    const listFor = () => {
       const all = ctx.getRecipes();
-      const cur = idx != null ? dayData(planDay)?.slots?.[slot]?.[idx] : null;
-      const curAlt = cur ? recipeById(cur)?.altGroup : null;
       const match = r => norm(r.name).includes(norm(q));
       let list;
-      if (q) list = all.filter(match);
+      if (q) list = all.filter(match).sort((a, b) => a.name.localeCompare(b.name, "es"));
+      else if (hasAlts) list = altIds.map(recipeById).filter(Boolean);
       else {
-        const same = all.filter(r => (curAlt ? r.altGroup === curAlt : (r.slots || []).includes(slot)));
-        list = same.length ? same : all;
+        const same = all.filter(r => (r.slots || []).includes(slot) && !r.altFor);
+        list = (same.length ? same : all).slice().sort((a, b) => a.name.localeCompare(b.name, "es"));
       }
-      list = list.filter(r => r.id !== cur).sort((a, b) => a.name.localeCompare(b.name, "es"));
-      $("#modalRoot").innerHTML = `
-        <div class="overlay" id="ovSW"><div class="sheet plan-sheet">
-          <h3 class="plan-title">${idx != null ? "Cambiar plato" : "Añadir plato"} · ${slotLabel}</h3>
-          <input type="text" id="sw-q" class="plan-search" placeholder="Buscar platos" value="${escapeHtml(q)}">
-          <div class="plan-sec">${q ? "Resultados" : (curAlt ? "Alternativas" : "Platos de " + slotLabel.toLowerCase())}</div>
-          ${list.map(r => `<button class="plan-opt" data-id="${r.id}">${escapeHtml(r.name)}</button>`).join("") || `<div class="plan-none">Sin coincidencias.</div>`}
-          <div class="sheet-actions" style="margin-top:12px;"><button class="btn btn-secondary btn-block" id="sw-cancel">Cancelar</button></div>
-        </div></div>`;
-      $("#ovSW").addEventListener("click", e => { if (e.target.id === "ovSW") closeSheet(); });
-      $("#sw-cancel").addEventListener("click", closeSheet);
-      const inp = $("#sw-q");
-      inp.addEventListener("input", e => { q = e.target.value; draw(); const n = $("#sw-q"); n.focus(); n.selectionStart = n.selectionEnd = n.value.length; });
-      $$(".plan-opt").forEach(b => b.addEventListener("click", () => {
-        setSlot(slot, arr => { if (idx != null) arr[idx] = b.dataset.id; else arr.push(b.dataset.id); });
-        closeSheet();
-      }));
+      return list.filter(r => r.id !== cur);
     };
-    draw();
+    const rows = () => {
+      const list = listFor();
+      return list.map(r => `
+        <button class="plan-opt" data-id="${r.id}">
+          <span class="plan-thumb">${PLATE_ICON}</span>
+          <span class="plan-dish-name">${escapeHtml(r.name)}<small>${[r.minutes ? r.minutes + " min" : "", (r.ingredients || []).length ? "" : "sin receta cargada"].filter(Boolean).join(" · ")}</small></span>
+          <span class="plan-chev">›</span>
+        </button>`).join("") || `<div class="plan-none">Sin coincidencias.</div>`;
+    };
+    const note = hasAlts && !q
+      ? `Alternativas que propone tu nutricionista para este plato (${altIds.length - 1}). El resto de platos los encuentras con el buscador.`
+      : q ? "Resultados de la búsqueda en todos tus platos." : `Platos de ${slotLabel.toLowerCase()}. Usa el buscador para encontrar otros.`;
+    openScreen({
+      title: idx != null ? "Cambiar plato" : "Añadir plato",
+      body: `
+        <h3 class="plan-h2">Selecciona el nuevo plato</h3>
+        <input type="text" id="sw-q" class="plan-search" placeholder="Buscar platos" value="${escapeHtml(q)}" autocomplete="off">
+        <div class="plan-note" id="sw-note">${note}</div>
+        <div class="plan-list" id="sw-list">${rows()}</div>`,
+      onBack: idx != null ? () => showDish({ id: cur, slot, idx, mode: "plan" }) : closeSheet
+    });
+    const bind = () => $$("#sw-list .plan-opt").forEach(b => b.addEventListener("click", () => {
+      const scroll = $("#ps-scroll")?.scrollTop || 0;
+      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { q, scroll } });
+    }));
+    $("#sw-q").addEventListener("input", e => {
+      q = e.target.value;
+      $("#sw-list").innerHTML = rows();
+      $("#sw-note").textContent = q ? "Resultados de la búsqueda en todos tus platos." : note;
+      bind();
+    });
+    bind();
+    if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
   }
 
   // ---------- Aplicar al calendario ----------
@@ -284,13 +384,14 @@ export function initPlan(ctx) {
     const n = norm(name);
     const has = (...w) => w.some(x => n.includes(x));
     if (has("ternera", "pollo", "pavo", "cerdo", "lomo", "hamburguesa")) return "Carnes";
-    if (has("bacalao", "merluza", "dorada", "salmon", "gamba", "lubina")) return "Pescadería";
+    if (has("atun en lata")) return "Otros";
+    if (has("bacalao", "merluza", "dorada", "salmon", "gamba", "lubina", "trucha", "lenguado", "pescadilla", "pez espada", "atun", "sepia", "calamar")) return "Pescadería";
     if (has("jamon", "queso", "chorizo")) return "Embutidos y quesos";
     if (has("leche", "yogur", "kefir", "bebida de")) return "Leche y yogures";
-    if (has("huevo", "arroz", "macarron", "espagueti", "fideo", "lenteja", "garbanzo", "pasta")) return "Huevos, arroz y pasta";
+    if (has("huevo", "arroz", "macarron", "espagueti", "fideo", "lenteja", "garbanzo", "pasta", "quinoa", "cuscus")) return "Huevos, arroz y pasta";
     if (has("pan ", "pan integral", "avena", "fajita", "tortita")) return "Pan y desayuno";
     if (has("cafe")) return "Café y zumos";
-    if (has("pera", "platano", "kiwi", "arandano", "aguacate", "tomate", "zanahoria", "cebolla", "lechuga", "calabac", "calabaza", "puerro", "pimiento", "judia", "espinaca", "champi", "seta", "perejil", "ajo", "patata", "cilantro", "cebolleta")) return "Frutas y verduras";
+    if (has("pera", "platano", "kiwi", "arandano", "aguacate", "tomate", "zanahoria", "cebolla", "lechuga", "calabac", "calabaza", "puerro", "pimiento", "judia", "espinaca", "champi", "seta", "perejil", "ajo", "patata", "cilantro", "cebolleta", "manzana", "naranja", "limon", "pepino", "rabano", "remolacha", "boniato", "canonigo", "castana", "guisante", "pasas")) return "Frutas y verduras";
     return "Otros";
   }
   const guessUnit = name => (/^(leche|bebida|caldo|cafe|salsa|zumo|kefir)/.test(norm(name)) ? "ml" : "g");
@@ -298,6 +399,7 @@ export function initPlan(ctx) {
 
   function openImportSheet() {
     let data = null, status = "", choice = {};
+    let overwrite = !(plan && (plan.days || []).length);
     const draw = () => {
       const products = ctx.getProducts();
       let body;
@@ -305,11 +407,12 @@ export function initPlan(ctx) {
         body = `<div class="field"><label>Fichero del plan (.json)</label><input type="file" id="im-file" accept="application/json,.json"></div>
                 ${status ? `<div class="tip">${escapeHtml(status)}</div>` : ""}`;
       } else {
-        const names = [...new Set(data.dishes.flatMap(d => d.ingredients.map(i => i.name)))].sort((a, b) => a.localeCompare(b, "es"));
+        const names = data._order || [...new Set(data.dishes.flatMap(d => d.ingredients.map(i => i.name)))].sort((a, b) => a.localeCompare(b, "es"));
         const count = v => names.filter(n => choice[n] === v).length;
         const opts = products.slice().sort((a, b) => a.name.localeCompare(b.name, "es"));
         body = `
           <p class="plan-soft">${data.dishes.length} platos · ${names.length} ingredientes. Revisa con qué producto de tu inventario se enlaza cada uno. Si hay "Crear", se añadirán a Inventario con stock 0.</p>
+          ${plan && (plan.days || []).length ? `<label class="plan-shop-row"><input type="checkbox" id="im-over" ${overwrite ? "checked" : ""}><span class="plan-shop-name">Reemplazar plan y recetas ya cargados<small>Si no, solo se añaden platos y alternativas nuevos, y se rellenan recetas que estaban vacías.</small></span></label>` : ""}
           <p class="plan-soft"><b>${names.filter(n => products.some(p => p.id === choice[n])).length}</b> enlazados · <b>${count("__new")}</b> nuevos · <b>${count("__ignore")}</b> sin medir</p>
           <div class="plan-map">${names.map(n => `
             <div class="plan-map-row"><span>${escapeHtml(n)}</span>
@@ -337,9 +440,12 @@ export function initPlan(ctx) {
             if (isIgnoredIngredient(i.name, DEFAULT_IGNORED)) choice[i.name] = "__ignore";
             else choice[i.name] = matchIngredientToProduct(i.name, prods)?.id || "__new";
           }));
+          const rank = n => choice[n] === "__new" ? 0 : choice[n] === "__ignore" ? 2 : 1;
+          data._order = [...new Set(data.dishes.flatMap(d => d.ingredients.map(i => i.name)))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "es"));
         } catch (err) { status = "No he podido leer el fichero: " + err.message; }
         draw();
       });
+      $("#im-over")?.addEventListener("change", e => { overwrite = e.target.checked; });
       $$(".plan-map select").forEach(s => s.addEventListener("change", () => { choice[s.dataset.n] = s.value; draw2(); }));
       $("#im-ok")?.addEventListener("click", () => openConfirm(
         "Cargar plan",
@@ -364,7 +470,19 @@ export function initPlan(ctx) {
       const products = ctx.getProducts();
       const unitOfNew = name => guessUnit(name);
       let unconverted = 0;
+      const existing = ctx.getRecipes();
       for (const d of data.dishes) {
+        const ex = existing.find(r => r.id === d.id);
+        const fill = ex && !(ex.ingredients || []).length && d.ingredients.length;
+        if (ex && !overwrite && !fill) {
+          const link = {};
+          if (d.alternatives) link.alternatives = d.alternatives;
+          if (d.altFor) link.altFor = d.altFor;
+          if (d.minutes != null && ex.minutes == null) link.minutes = d.minutes;
+          if (d.tip && !ex.tip) link.tip = d.tip;
+          if (Object.keys(link).length) await setDoc(doc(db, "recipes", d.id), link, { merge: true });
+          continue;
+        }
         const byProduct = {};
         const ingredients = [];
         const extras = [];
@@ -379,9 +497,9 @@ export function initPlan(ctx) {
           byProduct[pid] = { productId: pid, name: i.name, amount: Math.round(amount * 1000) / 1000, unit: prod.unit, grams: i.grams, measure: i.measure };
           ingredients.push(byProduct[pid]);
         });
-        await setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, notes: (d.steps || []).join("\n"), url: "", source: "dieta", slots: d.slots, altGroup: d.altGroup || null });
+        await setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, notes: (d.steps || []).join("\n"), tip: d.tip || "", minutes: d.minutes ?? null, url: "", source: "dieta", slots: d.slots, alternatives: d.alternatives || (ex?.alternatives || []), altFor: d.altFor || null, rating: ex?.rating || 0 });
       }
-      await setDoc(planRef, { version: data.version || 1, source: data.source || "", times: data.times || {}, days: data.days });
+      if (overwrite || !plan) await setDoc(planRef, { version: data.version || 1, source: data.source || "", times: data.times || {}, days: data.days });
       closeSheet();
       if (unconverted) setTimeout(() => openConfirm("Plan cargado", `${unconverted} ingredientes están en un producto medido en unidades y el plan no da su equivalencia. Quedan como "no medido"; cambia la unidad del producto a gramos si quieres que cuenten.`, "Entendido", () => {}), 200);
     };
