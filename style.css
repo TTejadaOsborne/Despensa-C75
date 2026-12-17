@@ -1054,3 +1054,15 @@ nav.tabbar .badge {
 .plan-pop button.danger { color: var(--danger); }
 .plan-bulk { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .plan-bulk .btn { padding: 7px 12px; font-size: 13px; }
+.plan-edit-lbl { display: block; font-weight: 700; font-size: 14px; color: var(--plan-text); margin: 16px 4px 6px; }
+.plan-edit-lbl small { font-weight: 400; color: #7B8A91; }
+.plan-edit-in { width: 100%; box-sizing: border-box; border: 1.5px solid #E1E8EA; border-radius: 14px; padding: 12px 14px; font: inherit; font-size: 16px; background: #fff; color: var(--plan-text); }
+textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
+.plan-edit-row { border: 1.5px solid #E9EEF0; border-radius: 16px; padding: 10px; margin-bottom: 8px; background: #FAFCFC; }
+.plan-edit-top { display: flex; gap: 8px; align-items: center; }
+.plan-edit-top .pe-name { flex: 1; min-width: 0; border: 0; background: none; font: inherit; font-size: 16px; font-weight: 600; color: var(--plan-text); padding: 6px 4px; }
+.pe-del { width: 34px; height: 34px; border: 0; border-radius: 50%; background: #F1F4F5; color: var(--danger); font-size: 20px; line-height: 1; cursor: pointer; }
+.plan-edit-bot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.plan-edit-bot .pe-g { width: 84px; border: 1.5px solid #E1E8EA; border-radius: 10px; padding: 9px 10px; font: inherit; font-size: 15px; background: #fff; }
+.plan-edit-bot span { color: #6B7C84; font-size: 14px; }
+.plan-edit-bot .pe-link { flex: 1; min-width: 0; border: 1.5px solid #E1E8EA; border-radius: 10px; padding: 9px 8px; font: inherit; font-size: 14px; background: #fff; }

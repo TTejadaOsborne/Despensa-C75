@@ -40,7 +40,8 @@ export function initPlan(ctx) {
 
   // ---------- Conversión de gramos a la unidad del producto ----------
   function convert(ing, product) {
-    const g = Number(ing.grams);
+    const g = ing.grams == null || ing.grams === "" ? NaN : Number(ing.grams);
+    if (Number.isNaN(g) && !(COUNT_UNITS.includes(product.unit) && ing.units != null)) return null;
     switch (product.unit) {
       case "g": case "ml": return g;
       case "kg": case "l": return g / 1000;
@@ -233,7 +234,7 @@ export function initPlan(ctx) {
     openScreen({
       title: mode === "plan" ? slotLabel : "Cambiar plato",
       body, footer,
-      menu: mode === "plan",
+      menu: true,
       onBack: mode === "plan" ? closeSheet : () => showSwap(slot, idx, from)
     });
     $$(".plan-tabs button").forEach(b => b.addEventListener("click", () => again({ tab: b.dataset.tab })));
@@ -244,20 +245,6 @@ export function initPlan(ctx) {
     }));
     if (mode === "plan") {
       $("#pd-swap").addEventListener("click", () => showSwap(slot, idx));
-      $("#ps-menu").addEventListener("click", e => {
-        e.stopPropagation();
-        if ($("#ps-pop")) return $("#ps-pop").remove();
-        $("#ovPS").insertAdjacentHTML("beforeend", `
-          <div class="plan-pop" id="ps-pop">
-            <button id="pd-edit">✏️ Editar receta</button>
-            <button id="pd-shop">🛒 Añadir a la compra</button>
-            <button id="pd-del" class="danger">🗑 Quitar del plan</button>
-          </div>`);
-        $("#pd-edit").addEventListener("click", async () => { await materialize([id]); closeSheet(); ctx.openRecipeEditor(recipeById(id) || r); });
-        $("#pd-shop").addEventListener("click", () => openShopSheet([id]));
-        $("#pd-del").addEventListener("click", () => { removeFromPlan(slot, idx); closeSheet(); });
-      });
-      $("#ovPS").addEventListener("click", e => { if (!e.target.closest("#ps-pop, #ps-menu")) $("#ps-pop")?.remove(); });
     } else {
       $("#pd-swap").addEventListener("click", async e => {
         e.currentTarget.disabled = true;
@@ -266,7 +253,110 @@ export function initPlan(ctx) {
         closeSheet();
       });
     }
+    $("#ps-menu").addEventListener("click", e => {
+      e.stopPropagation();
+      if ($("#ps-pop")) return $("#ps-pop").remove();
+      $("#ovPS").insertAdjacentHTML("beforeend", `
+        <div class="plan-pop" id="ps-pop">
+          <button id="pd-edit">✏️ Editar plato e ingredientes</button>
+          ${mode === "plan" ? `<button id="pd-shop">🛒 Añadir a la compra</button><button id="pd-del" class="danger">🗑 Quitar del plan</button>` : ""}
+        </div>`);
+      $("#pd-edit").addEventListener("click", () => showEdit({ id, slot, idx, mode, from }));
+      $("#pd-shop")?.addEventListener("click", () => openShopSheet([id]));
+      $("#pd-del")?.addEventListener("click", () => { removeFromPlan(slot, idx); closeSheet(); });
+    });
+    $("#ovPS").addEventListener("click", e => { if (!e.target.closest("#ps-pop, #ps-menu")) $("#ps-pop")?.remove(); });
   }
+  // ---------- Editar plato (ingredientes, receta, tiempo) ----------
+  function showEdit(args) {
+    const { id } = args;
+    const r = recipeById(id);
+    if (!r) return closeSheet();
+    const products = ctx.getProducts().slice().sort((a, b) => a.name.localeCompare(b.name, "es"));
+    const wg = i => i.grams != null ? i.grams : (i.amount != null ? (["kg", "l"].includes(i.unit) ? i.amount * 1000 : (["g", "ml"].includes(i.unit) ? i.amount : "")) : "");
+    const rows = [
+      ...(r.ingredients || []).map(i => ({ name: i.name, grams: wg(i), link: i.productId || "__later", measure: i.measure || "", units: i.units ?? null, orig: i })),
+      ...(r.pending || []).map(i => ({ name: i.name, grams: i.grams ?? "", link: "__later", measure: i.measure || "", units: i.units ?? null })),
+      ...(r.extras || []).map(i => ({ name: i.name, grams: i.grams ?? "", link: "__ignore", measure: i.measure || "", units: null }))
+    ];
+    const meta = { name: r.name, minutes: r.minutes ?? "", steps: stepsOf(r).join("\n"), tip: r.tip || "" };
+    const rowHtml = (x, n) => `
+      <div class="plan-edit-row" data-i="${n}">
+        <div class="plan-edit-top">
+          <input type="text" class="pe-name" value="${escapeHtml(x.name)}" placeholder="Ingrediente">
+          <button class="pe-del" aria-label="Quitar ingrediente">×</button>
+        </div>
+        <div class="plan-edit-bot">
+          <input type="number" class="pe-g" inputmode="decimal" min="0" step="any" value="${x.grams === "" || x.grams == null ? "" : x.grams}" placeholder="0"><span>g</span>
+          <select class="pe-link">
+            <option value="__later" ${x.link === "__later" ? "selected" : ""}>⏳ Sin producto aún</option>
+            <option value="__ignore" ${x.link === "__ignore" ? "selected" : ""}>🚫 No medir</option>
+            ${products.map(p => `<option value="${p.id}" ${x.link === p.id ? "selected" : ""}>${escapeHtml(p.name)} (${unitOf(p).short})</option>`).join("")}
+          </select>
+        </div>
+      </div>`;
+    const body = () => `
+      <div class="plan-card2">
+        <label class="plan-edit-lbl">Nombre del plato</label>
+        <input type="text" id="pe-title" class="plan-edit-in" value="${escapeHtml(meta.name)}">
+        <label class="plan-edit-lbl">Tiempo (minutos)</label>
+        <input type="number" id="pe-min" class="plan-edit-in" inputmode="numeric" min="0" value="${meta.minutes}" placeholder="Opcional">
+        <label class="plan-edit-lbl">Ingredientes <small>(por 1 persona)</small></label>
+        <div id="pe-rows">${rows.map(rowHtml).join("")}</div>
+        <button class="btn btn-secondary" id="pe-add" style="margin:10px 0 4px;">+ Añadir ingrediente</button>
+        <label class="plan-edit-lbl">Preparación <small>(un paso por línea)</small></label>
+        <textarea id="pe-steps" class="plan-edit-in" rows="8">${escapeHtml(meta.steps)}</textarea>
+        <label class="plan-edit-lbl">Nota (opcional)</label>
+        <textarea id="pe-tip" class="plan-edit-in" rows="2">${escapeHtml(meta.tip)}</textarea>
+      </div>`;
+    const back = () => showDish({ ...args, id });
+    const grab = () => { // vuelca los campos del DOM a los datos
+      meta.name = $("#pe-title").value; meta.minutes = $("#pe-min").value; meta.steps = $("#pe-steps").value; meta.tip = $("#pe-tip").value;
+      $$(".plan-edit-row").forEach(el => {
+        const x = rows[Number(el.dataset.i)]; if (!x) return;
+        x.name = el.querySelector(".pe-name").value; x.grams = el.querySelector(".pe-g").value; x.link = el.querySelector(".pe-link").value;
+      });
+    };
+    const paint = focusLast => {
+      openScreen({ title: "Editar plato", body: body(), footer: `<button class="plan-cta" id="pe-save">Guardar cambios</button>`, onBack: back });
+      $$(".pe-del").forEach(b => b.addEventListener("click", () => { grab(); rows.splice(Number(b.closest(".plan-edit-row").dataset.i), 1); paint(); }));
+      $("#pe-add").addEventListener("click", () => { grab(); rows.push({ name: "", grams: "", link: "__later", measure: "", units: null, auto: true }); paint(true); });
+      $$(".pe-name").forEach(inp => inp.addEventListener("change", () => {
+        const el = inp.closest(".plan-edit-row"); const x = rows[Number(el.dataset.i)];
+        if (x.auto && inp.value.trim()) { const m = matchIngredientToProduct(inp.value, products)?.id; if (m) el.querySelector(".pe-link").value = m; }
+      }));
+      if (focusLast) { const all = $$(".pe-name"); all[all.length - 1]?.focus(); $("#ps-scroll").scrollTop = $("#ps-scroll").scrollHeight; }
+      $("#pe-save").addEventListener("click", async e => {
+        e.currentTarget.disabled = true; grab();
+        const ingredients = [], pending = [], extras = [], byP = {};
+        for (const x of rows) {
+          const name = x.name.trim(); if (!name) continue;
+          const g = x.grams === "" || x.grams == null ? null : Number(x.grams);
+          const measure = x.measure || null;
+          if (x.link === "__ignore") { extras.push({ name, grams: g, measure }); continue; }
+          if (x.link === "__later") { const e2 = { name, grams: g, measure }; if (x.units != null) e2.units = x.units; pending.push(e2); continue; }
+          const p = products.find(q => q.id === x.link); if (!p) { pending.push({ name, grams: g, measure }); continue; }
+          let amount = g != null ? convert({ grams: g, units: x.units }, p) : (x.orig && x.orig.productId === p.id ? x.orig.amount : null);
+          if (amount == null && x.orig && x.orig.productId === p.id && g == null) amount = x.orig.amount ?? null;
+          if (amount == null) { ingredients.push({ productId: p.id, name, amount: null, unmeasured: true, grams: g, measure }); continue; }
+          amount = Math.round(amount * 1000) / 1000;
+          if (byP[p.id]) { byP[p.id].amount = Math.round((byP[p.id].amount + amount) * 1000) / 1000; byP[p.id].grams = (byP[p.id].grams || 0) + (g || 0); continue; }
+          const ent = { productId: p.id, name, amount, unit: p.unit, grams: g, measure };
+          if (x.units != null) ent.units = x.units;
+          byP[p.id] = ent; ingredients.push(ent);
+        }
+        const steps = meta.steps.split("\n").map(s => stripNum(s).trim()).filter(Boolean);
+        await setDoc(doc(db, "recipes", id), {
+          name: meta.name.trim() || r.name, minutes: meta.minutes === "" ? null : Number(meta.minutes),
+          notes: steps.join("\n"), tip: meta.tip.trim(), ingredients, pending, extras
+        }, { merge: true });
+        await new Promise(res => setTimeout(res, 60));
+        back();
+      });
+    };
+    paint();
+  }
+
   const openDishSheet = (slot, idx) => showDish({ id: dayData(planDay)?.slots?.[slot]?.[idx], slot, idx, mode: "plan" });
 
   function setSlot(slot, mutate) {
@@ -469,7 +559,7 @@ export function initPlan(ctx) {
             <div class="plan-map-row"><span>${escapeHtml(n)}</span>
               <select data-n="${escapeHtml(n)}">
                 <option value="__new" ${choice[n] === "__new" ? "selected" : ""}>➕ Crear producto</option>
-                <option value="__later" ${choice[n] === "__later" ? "selected" : ""}>⏳ Crear al usarlo</option>
+                <option value="__later" ${choice[n] === "__later" ? "selected" : ""}>⏳ Incluir después (se crea al usarlo)</option>
                 <option value="__ignore" ${choice[n] === "__ignore" ? "selected" : ""}>🚫 No medir</option>
                 ${opts.map(p => `<option value="${p.id}" ${choice[n] === p.id ? "selected" : ""}>${escapeHtml(p.name)} (${unitOf(p).short})</option>`).join("")}
               </select></div>`).join("")}</div>`;
