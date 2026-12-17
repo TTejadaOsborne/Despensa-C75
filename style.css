@@ -1052,3 +1052,5 @@ nav.tabbar .badge {
 .plan-pop button { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 15px; padding: 13px 14px; border-radius: 10px; cursor: pointer; color: var(--plan-text); }
 .plan-pop button:active { background: var(--plan-bg); }
 .plan-pop button.danger { color: var(--danger); }
+.plan-bulk { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.plan-bulk .btn { padding: 7px 12px; font-size: 13px; }

@@ -64,6 +64,40 @@ export function initPlan(ctx) {
     return { need, loose: [...loose] };
   }
 
+  // ---------- Ingredientes pendientes (no se crean en el inventario hasta que usas el plato) ----------
+  async function materialize(ids) {
+    for (const id of [...new Set(ids)]) {
+      const r = recipeById(id);
+      if (!r || !(r.pending || []).length) continue;
+      const products = ctx.getProducts();
+      const byProduct = {};
+      const ingredients = (r.ingredients || []).map(i => ({ ...i }));
+      ingredients.forEach(i => { if (i.productId) byProduct[i.productId] = i; });
+      const extras = [...(r.extras || [])];
+      const madeNow = {};
+      for (const i of r.pending) {
+        if (isIgnoredIngredient(i.name, DEFAULT_IGNORED)) { extras.push({ name: i.name, grams: i.grams, measure: i.measure ?? null }); continue; }
+        let pid = madeNow[i.name] || matchIngredientToProduct(i.name, products)?.id;
+        let prod = pid ? (products.find(p => p.id === pid) || { unit: guessUnit(i.name) }) : null;
+        if (!pid) {
+          const zone = guessZone(i.name);
+          const clean = i.name.split("/")[0].trim();
+          const ref = await ctx.addProduct({ name: clean.charAt(0).toUpperCase() + clean.slice(1), zone, location: guessLocation(zone), stock: 0, unit: guessUnit(i.name), needsBuy: false });
+          pid = ref.id; madeNow[i.name] = pid; prod = { unit: guessUnit(i.name) };
+        }
+        const amount = convert(i, prod);
+        if (amount == null) { ingredients.push({ productId: pid, name: i.name, amount: null, unmeasured: true, grams: i.grams, measure: i.measure ?? null }); continue; }
+        if (byProduct[pid]) { byProduct[pid].amount = Math.round((Number(byProduct[pid].amount || 0) + amount) * 1000) / 1000; byProduct[pid].grams = (byProduct[pid].grams || 0) + i.grams; continue; }
+        const e = { productId: pid, name: i.name, amount: Math.round(amount * 1000) / 1000, unit: prod.unit, grams: i.grams };
+        if (i.measure) e.measure = i.measure;
+        if (i.units != null) e.units = i.units;
+        byProduct[pid] = e; ingredients.push(e);
+      }
+      await setDoc(doc(db, "recipes", id), { ingredients, extras, pending: [] }, { merge: true });
+    }
+    await new Promise(res => setTimeout(res, 60)); // deja que llegue el snapshot local
+  }
+
   // ---------- Pantalla principal ----------
   function render() {
     const body = $("#planBody");
@@ -173,7 +207,7 @@ export function initPlan(ctx) {
           stock = have >= i.amount ? `<span class="plan-ok">✓ tienes ${fmtNum(have)} ${unitOf(p).short}</span>` : `<span class="plan-low">te faltan ${fmtNum(Math.round((i.amount - have) * 100) / 100)} ${unitOf(p).short}</span>`;
         }
         return row(i, stock);
-      }).join("") + (r.extras || []).map(i => row(i, "no se mide")).join("");
+      }).join("") + (r.pending || []).map(i => row(i, "se añade al inventario al usarlo")).join("") + (r.extras || []).map(i => row(i, "no se mide")).join("");
       content = rows || `<div class="plan-none" style="padding-left:0;">Este plato todavía no tiene receta cargada.</div>`;
     } else {
       content = steps.map((t, n) => `<div class="plan-step"><span class="plan-step-n">${n + 1}</span><p>${escapeHtml(t)}</p></div>`).join("")
@@ -219,13 +253,15 @@ export function initPlan(ctx) {
             <button id="pd-shop">🛒 Añadir a la compra</button>
             <button id="pd-del" class="danger">🗑 Quitar del plan</button>
           </div>`);
-        $("#pd-edit").addEventListener("click", () => { closeSheet(); ctx.openRecipeEditor(r); });
+        $("#pd-edit").addEventListener("click", async () => { await materialize([id]); closeSheet(); ctx.openRecipeEditor(recipeById(id) || r); });
         $("#pd-shop").addEventListener("click", () => openShopSheet([id]));
         $("#pd-del").addEventListener("click", () => { removeFromPlan(slot, idx); closeSheet(); });
       });
       $("#ovPS").addEventListener("click", e => { if (!e.target.closest("#ps-pop, #ps-menu")) $("#ps-pop")?.remove(); });
     } else {
-      $("#pd-swap").addEventListener("click", () => {
+      $("#pd-swap").addEventListener("click", async e => {
+        e.currentTarget.disabled = true;
+        await materialize([id]);
         setSlot(slot, arr => { if (idx != null) arr[idx] = id; else arr.push(id); });
         closeSheet();
       });
@@ -268,7 +304,7 @@ export function initPlan(ctx) {
       return list.map(r => `
         <button class="plan-opt" data-id="${r.id}">
           <span class="plan-thumb">${PLATE_ICON}</span>
-          <span class="plan-dish-name">${escapeHtml(r.name)}<small>${[r.minutes ? r.minutes + " min" : "", (r.ingredients || []).length ? "" : "sin receta cargada"].filter(Boolean).join(" · ")}</small></span>
+          <span class="plan-dish-name">${escapeHtml(r.name)}<small>${[r.minutes ? r.minutes + " min" : "", ((r.ingredients || []).length || (r.pending || []).length) ? "" : "sin receta cargada"].filter(Boolean).join(" · ")}</small></span>
           <span class="plan-chev">›</span>
         </button>`).join("") || `<div class="plan-none">Sin coincidencias.</div>`;
     };
@@ -328,10 +364,11 @@ export function initPlan(ctx) {
   }
 
   // ---------- Compra del plan ----------
-  function openShopSheet(onlyIds) {
+  async function openShopSheet(onlyIds) {
     let persons = 1;
     let days = new Set(plan.days.map(d => d.day));
     let sel = null;
+    await materialize(onlyIds || plan.days.flatMap(d => Object.values(d.slots || {}).flat()));
     const idsFor = () => onlyIds || [...days].flatMap(n => Object.values(dayData(n)?.slots || {}).flat());
     const draw = () => {
       const { need, loose } = needsFor(idsFor(), persons);
@@ -400,6 +437,19 @@ export function initPlan(ctx) {
   function openImportSheet() {
     let data = null, status = "", choice = {};
     let overwrite = !(plan && (plan.days || []).length);
+    // ingredientes de los platos que están realmente en los 7 días del plan (no alternativas)
+    const planNames = () => {
+      const ids = new Set(data.days.flatMap(d => Object.values(d.slots || {}).flat()));
+      return new Set(data.dishes.filter(d => ids.has(d.id)).flatMap(d => d.ingredients.map(i => i.name)));
+    };
+    const bulk = mode => {
+      const pn = planNames();
+      Object.keys(choice).forEach(n => {
+        if (choice[n] !== "__new" && choice[n] !== "__later") return;
+        choice[n] = mode === "all" ? "__new" : mode === "none" ? "__later" : (pn.has(n) ? "__new" : "__later");
+      });
+      draw2();
+    };
     const draw = () => {
       const products = ctx.getProducts();
       let body;
@@ -411,13 +461,15 @@ export function initPlan(ctx) {
         const count = v => names.filter(n => choice[n] === v).length;
         const opts = products.slice().sort((a, b) => a.name.localeCompare(b.name, "es"));
         body = `
-          <p class="plan-soft">${data.dishes.length} platos · ${names.length} ingredientes. Revisa con qué producto de tu inventario se enlaza cada uno. Si hay "Crear", se añadirán a Inventario con stock 0.</p>
+          <p class="plan-soft">${data.dishes.length} platos · ${names.length} ingredientes. Revisa con qué producto de tu inventario se enlaza cada uno. "Crear producto" lo añade ya al Inventario (stock 0); "Crear al usarlo" lo deja pendiente y solo se crea cuando eliges ese plato o lo mandas a la compra.</p>
+          <div class="plan-bulk"><button class="btn btn-secondary" data-bulk="plan">Solo los del plan semanal</button><button class="btn btn-secondary" data-bulk="all">Crear todos</button><button class="btn btn-secondary" data-bulk="none">Ninguno ahora</button></div>
           ${plan && (plan.days || []).length ? `<label class="plan-shop-row"><input type="checkbox" id="im-over" ${overwrite ? "checked" : ""}><span class="plan-shop-name">Reemplazar plan y recetas ya cargados<small>Si no, solo se añaden platos y alternativas nuevos, y se rellenan recetas que estaban vacías.</small></span></label>` : ""}
-          <p class="plan-soft"><b>${names.filter(n => products.some(p => p.id === choice[n])).length}</b> enlazados · <b>${count("__new")}</b> nuevos · <b>${count("__ignore")}</b> sin medir</p>
+          <p class="plan-soft"><b>${names.filter(n => products.some(p => p.id === choice[n])).length}</b> enlazados · <b>${count("__new")}</b> a crear ya · <b>${count("__later")}</b> al usarlos · <b>${count("__ignore")}</b> sin medir</p>
           <div class="plan-map">${names.map(n => `
             <div class="plan-map-row"><span>${escapeHtml(n)}</span>
               <select data-n="${escapeHtml(n)}">
                 <option value="__new" ${choice[n] === "__new" ? "selected" : ""}>➕ Crear producto</option>
+                <option value="__later" ${choice[n] === "__later" ? "selected" : ""}>⏳ Crear al usarlo</option>
                 <option value="__ignore" ${choice[n] === "__ignore" ? "selected" : ""}>🚫 No medir</option>
                 ${opts.map(p => `<option value="${p.id}" ${choice[n] === p.id ? "selected" : ""}>${escapeHtml(p.name)} (${unitOf(p).short})</option>`).join("")}
               </select></div>`).join("")}</div>`;
@@ -438,18 +490,19 @@ export function initPlan(ctx) {
           data.dishes.forEach(d => d.ingredients.forEach(i => {
             if (choice[i.name]) return;
             if (isIgnoredIngredient(i.name, DEFAULT_IGNORED)) choice[i.name] = "__ignore";
-            else choice[i.name] = matchIngredientToProduct(i.name, prods)?.id || "__new";
+            else choice[i.name] = matchIngredientToProduct(i.name, prods)?.id || (planNames().has(i.name) ? "__new" : "__later");
           }));
-          const rank = n => choice[n] === "__new" ? 0 : choice[n] === "__ignore" ? 2 : 1;
+          const rank = n => ({ __new: 0, __later: 1, __ignore: 3 })[choice[n]] ?? 2;
           data._order = [...new Set(data.dishes.flatMap(d => d.ingredients.map(i => i.name)))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "es"));
         } catch (err) { status = "No he podido leer el fichero: " + err.message; }
         draw();
       });
       $("#im-over")?.addEventListener("change", e => { overwrite = e.target.checked; });
+      $$("[data-bulk]").forEach(b => b.addEventListener("click", () => bulk(b.dataset.bulk)));
       $$(".plan-map select").forEach(s => s.addEventListener("change", () => { choice[s.dataset.n] = s.value; draw2(); }));
       $("#im-ok")?.addEventListener("click", () => openConfirm(
         "Cargar plan",
-        "Se crearán los productos nuevos y se guardarán los platos como recetas. Si ya cargaste este plan antes, se sobrescriben esas recetas (tus cambios en ellas se pierden).",
+        "Se crearán en el Inventario solo los productos marcados como \"Crear producto\"; el resto se crea cuando uses ese plato. Los platos se guardan como recetas. Si marcaste \"Reemplazar\", se sobrescriben las recetas ya cargadas (tus cambios en ellas se pierden).",
         "Cargar", doImport));
     };
     // actualizar solo los contadores sin perder el scroll del listado
@@ -486,18 +539,20 @@ export function initPlan(ctx) {
         const byProduct = {};
         const ingredients = [];
         const extras = [];
+        const pending = [];
         d.ingredients.forEach(i => {
           const v = choice[i.name];
+          if (v === "__later") { const e = { name: i.name, grams: i.grams }; if (i.measure) e.measure = i.measure; if (i.units != null) e.units = i.units; pending.push(e); return; }
           if (v === "__ignore") { extras.push({ name: i.name, grams: i.grams, measure: i.measure }); return; }
           const pid = v === "__new" ? created[i.name] : v;
           const prod = v === "__new" ? { unit: unitOfNew(i.name) } : products.find(p => p.id === pid);
           const amount = prod ? convert(i, prod) : null;
           if (amount == null) { unconverted++; ingredients.push({ productId: pid, name: i.name, amount: null, unmeasured: true, grams: i.grams, measure: i.measure }); return; }
           if (byProduct[pid]) { byProduct[pid].amount = Math.round((byProduct[pid].amount + amount) * 1000) / 1000; byProduct[pid].grams += i.grams; return; }
-          byProduct[pid] = { productId: pid, name: i.name, amount: Math.round(amount * 1000) / 1000, unit: prod.unit, grams: i.grams, measure: i.measure };
+          byProduct[pid] = { productId: pid, name: i.name, amount: Math.round(amount * 1000) / 1000, unit: prod.unit, grams: i.grams, measure: i.measure ?? null, ...(i.units != null ? { units: i.units } : {}) };
           ingredients.push(byProduct[pid]);
         });
-        await setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, notes: (d.steps || []).join("\n"), tip: d.tip || "", minutes: d.minutes ?? null, url: "", source: "dieta", slots: d.slots, alternatives: d.alternatives || (ex?.alternatives || []), altFor: d.altFor || null, rating: ex?.rating || 0 });
+        await setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, pending, notes: (d.steps || []).join("\n"), tip: d.tip || "", minutes: d.minutes ?? null, url: "", source: "dieta", slots: d.slots, alternatives: d.alternatives || (ex?.alternatives || []), altFor: d.altFor || null, rating: ex?.rating || 0 });
       }
       if (overwrite || !plan) await setDoc(planRef, { version: data.version || 1, source: data.source || "", times: data.times || {}, days: data.days });
       closeSheet();
