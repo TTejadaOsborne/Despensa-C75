@@ -601,15 +601,34 @@ export function initPlan(ctx) {
       draw();
       const sh = $(".plan-sheet"); if (sh) sh.scrollTop = sc;
     };
+    // Ejecuta tareas en paralelo (de 10 en 10) mostrando el avance
+    const runAll = async (tasks, label) => {
+      let done = 0;
+      const show = () => { const el = $("#im-progress"); if (el) el.textContent = `${label}: ${done}/${tasks.length}`; };
+      show();
+      for (let k = 0; k < tasks.length; k += 10) {
+        await Promise.all(tasks.slice(k, k + 10).map(t => t().then(() => { done++; show(); })));
+      }
+    };
     const doImport = async () => {
+      $("#modalRoot").innerHTML = `<div class="overlay"><div class="sheet plan-sheet"><h3 class="plan-title">Cargando plan…</h3><p class="plan-soft">No cierres la app hasta que termine.</p><p id="im-progress" style="font-weight:700;"></p></div></div>`;
+      try { await doImportInner(); }
+      catch (err) {
+        console.error(err);
+        $("#modalRoot").innerHTML = `<div class="overlay"><div class="sheet plan-sheet"><h3 class="plan-title">No se pudo cargar el plan</h3><p class="plan-soft">${escapeHtml(err.message || String(err))}</p><p class="plan-soft">Es seguro volver a intentarlo: lo ya guardado se reutiliza.</p><div class="sheet-actions"><button class="btn btn-primary" id="im-err-ok">Cerrar</button></div></div></div>`;
+        $("#im-err-ok").addEventListener("click", closeSheet);
+      }
+    };
+    const doImportInner = async () => {
       const created = {};
-      for (const [name, v] of Object.entries(choice)) {
-        if (v !== "__new") continue;
+      const prodTasks = Object.entries(choice).filter(([, v]) => v === "__new").map(([name]) => async () => {
         const zone = guessZone(name);
         const clean = name.split("/")[0].trim();
         const ref = await ctx.addProduct({ name: clean.charAt(0).toUpperCase() + clean.slice(1), zone, location: guessLocation(zone), stock: 0, unit: guessUnit(name), needsBuy: false });
         created[name] = ref.id;
-      }
+      });
+      await runAll(prodTasks, "Creando productos");
+      const writes = [];
       const products = ctx.getProducts();
       const unitOfNew = name => guessUnit(name);
       let unconverted = 0;
@@ -623,7 +642,7 @@ export function initPlan(ctx) {
           if (d.altFor) link.altFor = d.altFor;
           if (d.minutes != null && ex.minutes == null) link.minutes = d.minutes;
           if (d.tip && !ex.tip) link.tip = d.tip;
-          if (Object.keys(link).length) await setDoc(doc(db, "recipes", d.id), link, { merge: true });
+          if (Object.keys(link).length) writes.push(() => setDoc(doc(db, "recipes", d.id), link, { merge: true }));
           continue;
         }
         const byProduct = {};
@@ -642,11 +661,13 @@ export function initPlan(ctx) {
           byProduct[pid] = { productId: pid, name: i.name, amount: Math.round(amount * 1000) / 1000, unit: prod.unit, grams: i.grams, measure: i.measure ?? null, ...(i.units != null ? { units: i.units } : {}) };
           ingredients.push(byProduct[pid]);
         });
-        await setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, pending, notes: (d.steps || []).join("\n"), tip: d.tip || "", minutes: d.minutes ?? null, url: "", source: "dieta", slots: d.slots, alternatives: d.alternatives || (ex?.alternatives || []), altFor: d.altFor || null, rating: ex?.rating || 0 });
+        writes.push(() => setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, pending, notes: (d.steps || []).join("\n"), tip: d.tip || "", minutes: d.minutes ?? null, url: "", source: "dieta", slots: d.slots, alternatives: d.alternatives || (ex?.alternatives || []), altFor: d.altFor || null, rating: ex?.rating || 0 }));
       }
+      await runAll(writes, "Guardando recetas");
       if (overwrite || !plan) await setDoc(planRef, { version: data.version || 1, source: data.source || "", times: data.times || {}, days: data.days });
+      const nDays = (data.days || []).length;
       closeSheet();
-      if (unconverted) setTimeout(() => openConfirm("Plan cargado", `${unconverted} ingredientes están en un producto medido en unidades y el plan no da su equivalencia. Quedan como "no medido"; cambia la unidad del producto a gramos si quieres que cuenten.`, "Entendido", () => {}), 200);
+      setTimeout(() => openConfirm("Plan cargado", `Listo: ${data.dishes.length} platos y ${nDays} días. Ya los ves en la pestaña Plan; en Menú aparecerán cuando pulses "Al calendario".${unconverted ? ` Además, ${unconverted} ingredientes están en un producto medido en unidades sin equivalencia en gramos: quedan como "no medido".` : ""}`, "Entendido", closeSheet), 200);
     };
     draw();
   }
