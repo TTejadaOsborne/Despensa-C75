@@ -7,12 +7,9 @@ import {
   listenInspirations, addInspiration, deleteInspiration
 } from "./data.js";
 import {
-  extractWeeklyMenuFromPdf
-} from "./pdf-import.js";
-import {
   db, doc, setDoc, onSnapshot, updateDoc, logout
 } from "./firebase-config.js";
-import { initPlan } from "./plan.js";
+import { initPlan, PLATE_ICON } from "./plan.js";
 
 // ---------- Estado local (reflejo de Firestore, actualizado por listeners) ----------
 let products = [];
@@ -87,6 +84,9 @@ const planApi = initPlan({
   getProducts: () => products, getRecipes: () => recipes,
   getSlotData, setMealSlot, addProduct, updateProduct,
   openRecipeEditor: r => openRecipeEditor(r),
+  getDishes, saveDishes,
+  addFlow: (kind, dateStr, slot) => openMealSheet(dateStr, slot, null, kind),
+  onPlanChange: () => renderMenu(),
   setShoppingQtyMany: obj => setDoc(shoppingDocRef, { qty: { ...shoppingQty, ...obj } }, { merge: true })
 });
 
@@ -106,39 +106,38 @@ function updateSyncStatus() {
 $$(".tab-btn").forEach(btn => {
   btn.addEventListener("click", () => switchView(btn.dataset.view));
 });
-function scrollToSelectedDay() {
-  setTimeout(() => {
-    const container = $("#dayTabs");
-    const activeTab = $(`.day-tab[data-offset="${selectedDayOffset}"]`);
-    if (container && activeTab) {
-      const target = activeTab.offsetLeft - (container.clientWidth / 2) + (activeTab.clientWidth / 2);
-      if (typeof container.scrollTo === "function") {
-        container.scrollTo({ left: target, behavior: "auto" });
-      } else {
-        container.scrollLeft = target;
-      }
-    }
-  }, 60);
-}
+function scrollToSelectedDay() {}
 
+let currentView = "inventario";
+let shopTab = "lista";
+function updateFabs() {
+  $("#fabAdd").style.display = currentView === "inventario" ? "flex" : "none";
+  $("#fabAddToShopping").style.display = currentView === "compra" && shopTab === "lista" ? "flex" : "none";
+}
 function switchView(name) {
+  currentView = name;
   $$(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.view === name));
   $$(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + name));
-  $("#fabAdd").style.display = name === "inventario" ? "flex" : "none";
-  $("#fabNewRecipe").style.display = name === "menu" ? "flex" : "none";
-  $("#fabAddToShopping").style.display = name === "compra" ? "flex" : "none";
-  if (name === "menu" && !menuScrolledToToday) {
-    menuScrolledToToday = true;
-    scrollToSelectedDay();
-  }
+  updateFabs();
 }
+function setShopTab(t) {
+  shopTab = t;
+  $$("#shopTabs button").forEach(b => b.classList.toggle("on", b.dataset.st === t));
+  $("#shopPane").style.display = t === "lista" ? "" : "none";
+  $("#histPane").style.display = t === "historial" ? "" : "none";
+  updateFabs();
+}
+$$("#shopTabs button").forEach(b => b.addEventListener("click", () => setShopTab(b.dataset.st)));
 
 // ---------- Fechas ----------
+const pad2 = n => String(n).padStart(2, "0");
+const localDateStr = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 function dateStrFor(offset) {
   const d = new Date();
   d.setDate(d.getDate() + offset);
-  return d.toISOString().slice(0, 10);
+  return localDateStr(d);
 }
+const DOW_FULL = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
 function labelFor(offset) {
   const d = new Date();
   d.setDate(d.getDate() + offset);
@@ -147,10 +146,26 @@ function labelFor(offset) {
   if (offset === -1) return { dname: "Ayer", dnum: `${d.getDate()}` };
   return { dname: DOW[d.getDay()], dnum: `${d.getDate()}` };
 }
+// Lunes de la semana que contiene el desplazamiento dado (en días desde hoy)
+function mondayOffsetOf(offset) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return offset - ((d.getDay() + 6) % 7);
+}
+const weekDates = mon => Array.from({ length: 7 }, (_, i) => dateStrFor(mon + i));
+function weekName(mon) {
+  const n = Math.round((mon - mondayOffsetOf(0)) / 7);
+  if (n === 0) return { title: "Esta semana", lower: "esta semana" };
+  if (n === 1) return { title: "Próxima semana", lower: "la próxima semana" };
+  if (n === -1) return { title: "Semana pasada", lower: "la semana pasada" };
+  if (n > 1) return { title: `En ${n} semanas`, lower: `la semana de dentro de ${n} semanas` };
+  return { title: `Hace ${-n} semanas`, lower: `la semana de hace ${-n} semanas` };
+}
 
-function offsetForDate(targetDate) {
+function offsetForDate(target) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const t = new Date(targetDate); t.setHours(0, 0, 0, 0);
+  const t = typeof target === "string" ? new Date(...target.split("-").map((x, i) => i === 1 ? Number(x) - 1 : Number(x))) : new Date(target);
+  t.setHours(0, 0, 0, 0);
   return Math.round((t - today) / 86400000);
 }
 
@@ -161,90 +176,89 @@ function openCalendarPicker() {
   base.setDate(base.getDate() + selectedDayOffset);
   let viewYear = base.getFullYear();
   let viewMonth = base.getMonth();
+  let picked = null; // lunes de la semana recién tocada (para resaltarla antes de cerrar)
 
   const render = () => {
     const first = new Date(viewYear, viewMonth, 1);
-    const startWeekday = (first.getDay() + 6) % 7; // lunes = 0
-    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-    const todayStr = dateStrFor(0);
-    const selDateStr = dateStrFor(selectedDayOffset);
-
-    let cells = "";
-    for (let i = 0; i < startWeekday; i++) cells += `<div class="cal-day"></div>`;
-    for (let d = 1; d <= daysInMonth; d++) {
-      const cellDate = new Date(viewYear, viewMonth, d);
-      const cellDateStr = `${viewYear}-${String(viewMonth+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
-      const cls = ["cal-day"];
-      if (cellDateStr === todayStr) cls.push("today");
-      if (cellDateStr === selDateStr) cls.push("selected");
-      const dots = MEAL_SLOTS.filter(slot => getDishes(cellDateStr, slot.id).length > 0)
-        .map(slot => `<span class="cal-dot" style="background:${slot.color}"></span>`).join("");
-      cells += `<div class="${cls.join(" ")}" data-date="${cellDateStr}">
-        <span class="cal-daynum">${d}</span>
-        <span class="cal-dots">${dots}</span>
-      </div>`;
+    const last = new Date(viewYear, viewMonth + 1, 0);
+    const startOff = offsetForDate(first) - ((first.getDay() + 6) % 7);
+    const endOff = offsetForDate(last) + (6 - ((last.getDay() + 6) % 7));
+    const selMon = picked != null ? picked : mondayOffsetOf(selectedDayOffset);
+    const todayMon = mondayOffsetOf(0);
+    let weeks = "";
+    for (let mon = startOff; mon <= endOff; mon += 7) {
+      let cells = "";
+      for (let i = 0; i < 7; i++) {
+        const off = mon + i;
+        const d = new Date(); d.setDate(d.getDate() + off);
+        const ds = dateStrFor(off);
+        const planned = MEAL_SLOTS.filter(s => getDishes(ds, s.id).length || getSlotData(ds, s.id).cooked);
+        const allDone = planned.length > 0 && planned.every(s => getSlotData(ds, s.id).cooked);
+        cells += `<div class="cal-day ${d.getMonth() !== viewMonth ? "out" : ""} ${off === 0 ? "today" : ""}" data-i="${i}">
+          <span class="cal-daynum">${d.getDate()}</span>
+          <span class="cal-dots">${planned.length ? (allDone ? `<span class="cal-tick">✓</span>` : `<span class="cal-dot" style="background:var(--plan)"></span>`) : ""}</span>
+        </div>`;
+      }
+      weeks += `<div class="cal-week ${mon === selMon ? "selected-week" : ""} ${mon === todayMon ? "this-week" : ""}" data-mon="${mon}">${cells}</div>`;
     }
-
-    const html = `
+    $("#modalRoot").innerHTML = `
       <div class="overlay" id="ovCal">
         <div class="sheet">
-          <h3>Ir a una fecha</h3>
+          <h3>Elegir semana</h3>
           <div class="cal-nav">
             <button id="cal-prev">‹</button>
             <span class="cal-title">${MONTH_NAMES[viewMonth]} ${viewYear}</span>
             <button id="cal-next">›</button>
           </div>
-          <div class="cal-grid">
-            ${["L","M","X","J","V","S","D"].map(d => `<div class="cal-dow">${d}</div>`).join("")}
-            ${cells}
-          </div>
+          <div class="cal-grid-head">${["L","M","X","J","V","S","D"].map(d => `<div class="cal-dow">${d}</div>`).join("")}</div>
+          <div class="cal-weeks">${weeks}</div>
+          <div class="plan-soft" style="margin:8px 2px 0;">Toca un día y se abre su semana entera. ✓ = todo hecho · punto = planificado.</div>
           <div class="sheet-actions" style="margin-top:10px;">
-            <button class="btn btn-secondary btn-block" id="cal-cancel">Cerrar</button>
+            <button class="btn btn-secondary" id="cal-today">Esta semana</button>
+            <button class="btn btn-secondary" id="cal-cancel">Cerrar</button>
           </div>
         </div>
       </div>`;
-    $("#modalRoot").innerHTML = html;
     $("#cal-cancel").addEventListener("click", closeSheet);
+    $("#cal-today").addEventListener("click", () => { selectedDayOffset = 0; closeSheet(); renderMenu(); });
     $("#ovCal").addEventListener("click", e => { if (e.target.id === "ovCal") closeSheet(); });
-    $("#cal-prev").addEventListener("click", () => { viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } render(); });
-    $("#cal-next").addEventListener("click", () => { viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } render(); });
-    $$('.cal-day[data-date]').forEach(cell => cell.addEventListener("click", () => {
-      selectedDayOffset = offsetForDate(cell.dataset.date);
-      closeSheet();
-      renderMenu();
-      scrollToSelectedDay();
+    $("#cal-prev").addEventListener("click", () => { viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } picked = null; render(); });
+    $("#cal-next").addEventListener("click", () => { viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } picked = null; render(); });
+    $$(".cal-week").forEach(row => row.addEventListener("click", e => {
+      const cell = e.target.closest(".cal-day");
+      const mon = Number(row.dataset.mon);
+      picked = mon;
+      selectedDayOffset = mon + (cell ? Number(cell.dataset.i) : 0);
+      render();
+      setTimeout(() => { closeSheet(); renderMenu(); }, 260);
     }));
   };
   render();
 }
 
 function openWeekView() {
-  const d = new Date();
-  d.setDate(d.getDate() + selectedDayOffset);
-  const dow = (d.getDay() + 6) % 7; // lunes = 0 ... domingo = 6
-  const mondayOffset = selectedDayOffset - dow;
-
+  const mon = mondayOffsetOf(selectedDayOffset);
   const html = `
     <div class="overlay" id="ovWeek">
       <div class="sheet">
-        <h3>Semana del ${escapeHtml(labelFor(mondayOffset).dnum)} al ${escapeHtml(labelFor(mondayOffset + 6).dnum)}</h3>
+        <h3>Resumen · ${escapeHtml(weekName(mon).title)}</h3>
         <div class="week-table">
           <div class="week-row week-head">
             <div class="week-day"></div>
             ${MEAL_SLOTS.map(s => `<div>${s.label.split(" ")[0]}</div>`).join("")}
           </div>
-          ${Array.from({ length: 7 }, (_, i) => mondayOffset + i).map(offset => {
+          ${Array.from({ length: 7 }, (_, i) => mon + i).map(offset => {
             const dateStr = dateStrFor(offset);
-            const l = labelFor(offset);
+            const d = new Date(); d.setDate(d.getDate() + offset);
             const cells = MEAL_SLOTS.map(slot => {
               const { dishes, cooked } = getSlotData(dateStr, slot.id);
-              const names = (cooked?.dishNames?.length ? cooked.dishNames : dishes.map(d => d.recipeName || d.freeText || "").filter(Boolean));
+              const names = dishes.map(dishName).filter(Boolean);
               const label = names.length ? names.join(", ") : "—";
-              return `<div class="week-cell ${cooked ? "cooked" : ""}">${escapeHtml(label)}</div>`;
+              return `<div class="week-cell ${cooked ? "cooked" : ""}">${cooked ? "✓ " : ""}${escapeHtml(label)}</div>`;
             }).join("");
             return `
               <div class="week-row" data-offset="${offset}">
-                <div class="week-day">${escapeHtml(l.dname)}<span>${escapeHtml(l.dnum)}</span></div>
+                <div class="week-day">${escapeHtml(DOW[d.getDay()])}</div>
                 ${cells}
               </div>`;
           }).join("")}
@@ -261,7 +275,6 @@ function openWeekView() {
     selectedDayOffset = Number(row.dataset.offset);
     closeSheet();
     renderMenu();
-    scrollToSelectedDay();
   }));
 }
 
@@ -366,7 +379,6 @@ $("#invList").addEventListener("touchend", () => clearTimeout(pressTimer));
 $("#invList").addEventListener("touchmove", () => clearTimeout(pressTimer));
 
 $("#fabAdd").addEventListener("click", () => openProductSheet(null));
-$("#fabNewRecipe").addEventListener("click", () => openRecipeEditor(null));
 $("#fabAddToShopping").addEventListener("click", () => openAddToShoppingSheet());
 
 function openAddToShoppingSheet() {
@@ -458,8 +470,6 @@ function openAddToShoppingSheet() {
   };
   render();
 }
-$("#btnOpenCalendar").addEventListener("click", () => openCalendarPicker());
-$("#btnWeekView").addEventListener("click", () => openWeekView());
 
 function openProductSheet(product) {
   const editing = !!product;
@@ -596,207 +606,175 @@ function removeDish(dateStr, slotId, idx) {
   saveDishes(dateStr, slotId, dishes);
 }
 
+function dishName(d) {
+  const r = d.recipeId ? recipes.find(x => x.id === d.recipeId) : null;
+  return (r && r.name) || d.recipeName || d.freeText || "";
+}
+
 function renderMenu() {
-  let tabs = "";
-  const rangeStart = Math.min(-60, selectedDayOffset - 5);
-  const rangeEnd = Math.max(14, selectedDayOffset + 5);
-  for (let i = rangeStart; i <= rangeEnd; i++) {
-    const l = labelFor(i);
-    tabs += `<button class="day-tab ${i===selectedDayOffset?"active":""}" data-offset="${i}">
-      <span class="dname">${l.dname}</span><span class="dnum">${l.dnum}</span>
-    </button>`;
-  }
-  $("#dayTabs").innerHTML = tabs;
-  $$(".day-tab").forEach(b => b.addEventListener("click", () => { selectedDayOffset = Number(b.dataset.offset); renderMenu(); scrollToSelectedDay(); }));
+  const body = $("#menuBody");
+  if (!body) return;
+  const mon = mondayOffsetOf(selectedDayOffset);
+  const wk = weekName(mon);
+  let total = 0, done = 0;
+  const chips = Array.from({ length: 7 }, (_, i) => {
+    const off = mon + i;
+    const ds = dateStrFor(off);
+    const d = new Date(); d.setDate(d.getDate() + off);
+    let planned = 0, ok = 0;
+    MEAL_SLOTS.forEach(s => {
+      const { dishes, cooked } = getSlotData(ds, s.id);
+      if (cooked) { planned++; ok++; } else if (dishes.length) planned++;
+    });
+    total += planned; done += ok;
+    const mark = planned ? (ok === planned ? `<i class="chip-mark done">✓</i>` : `<i class="chip-mark"></i>`) : "";
+    return `<button class="plan-chip ${off === selectedDayOffset ? "active" : ""} ${off === 0 ? "is-today" : ""}" data-off="${off}">${DOW[d.getDay()]}${mark}</button>`;
+  }).join("");
+
   const dateStr = dateStrFor(selectedDayOffset);
-  let html = "";
-  const hiddenOptional = [];
+  const dd = new Date(); dd.setDate(dd.getDate() + selectedDayOffset);
+  const tag = selectedDayOffset === 0 ? "Hoy" : selectedDayOffset === 1 ? "Mañana" : selectedDayOffset === -1 ? "Ayer" : "";
+
+  let cards = "";
+  let pendingCount = 0;
+  const hidden = [];
   MEAL_SLOTS.forEach(slot => {
     const { dishes, cooked } = getSlotData(dateStr, slot.id);
-    if (slot.optional && !dishes.length && !cooked) { hiddenOptional.push(slot); return; }
-
-    if (cooked) {
-      // ---- Franja ya confirmada: resumen fijo, sin edición directa ----
-      const dishNamesLabel = (cooked.dishNames && cooked.dishNames.length ? cooked.dishNames : dishes.map(d => d.recipeName || d.freeText || "").filter(Boolean)).join(", ");
-      const rows = (cooked.items || []).map(it => {
-        const p = products.find(x => x.id === it.productId);
-        const nowStock = p ? fmtNum(p.stock) : "?";
-        return `
-          <div class="dish-ing-row cooked">
-            <span class="dish-ing-name">${escapeHtml(it.name)}<span class="dish-ing-have">usaste ${fmtNum(it.amount)} ${escapeHtml(it.unit||"")}</span></span>
-            <span class="dish-ing-after">ahora ${nowStock} ${escapeHtml(it.unit||"")}</span>
-          </div>`;
-      }).join("");
-      html += `
-        <div class="meal-card" data-slot="${slot.id}">
-          <div class="slot-band" style="background:${slot.color};">${slot.label}</div>
-          <div class="meal-card-body">
-            <div class="dish-row cooked-title">
-              <span class="dish-name">${escapeHtml(dishNamesLabel || slot.label)}</span>
-              <span class="cooked-badge">Cocinado</span>
-            </div>
-            ${rows}
-            <div class="meal-actions">
-              <button class="mini-link" data-act="modify-cooked" data-slot="${slot.id}">✏️ Modificar</button>
-            </div>
-          </div>
-        </div>`;
-      return;
-    }
-
-    // ---- Franja pendiente: edición normal ----
-    const aggByProduct = {}; // para el botón "Cocinar" de toda la franja
-
-    const dishBlocks = dishes.map((d, idx) => {
-      const name = d.recipeName || d.freeText || "";
-      const recipe = d.recipeId ? recipes.find(r => r.id === d.recipeId) : null;
-      const pool = recipe ? Object.fromEntries((recipe.ingredients || []).filter(i => i.productId && i.amount != null).map(i => [i.productId, i.amount])) : {};
-      const unmeasuredNames = recipe ? (recipe.ingredients || []).filter(i => i.unmeasured).map(i => i.name).filter(Boolean) : [];
-      const active = d.customIngredients || pool; // lo que se muestra y se puede editar en línea
-
-      Object.entries(active).forEach(([pid, amt]) => { aggByProduct[pid] = (aggByProduct[pid] || 0) + amt; });
-
-      const rows = Object.entries(active).map(([pid, amt]) => {
-        const p = products.find(x => x.id === pid);
-        if (!p) return "";
-        const after = Math.round((p.stock - (Number(amt) || 0) + Number.EPSILON) * 100) / 100;
-        const u = unitOf(p).short;
-        return `
-          <div class="dish-ing-row">
-            <span class="dish-ing-name">${escapeHtml(p.name)}<span class="dish-ing-have">tienes ${fmtNum(p.stock)}</span></span>
-            <input type="number" step="any" min="0" class="dish-ing-input" data-dish-ing-amount="${pid}" data-slot="${slot.id}" data-idx="${idx}" value="${amt}">
-            <span class="dish-ing-unit">${u}</span>
-            <span class="dish-ing-after ${after<0?"neg":""}">→ ${fmtNum(after)}</span>
-            <button class="dish-remove" data-act="remove-dish-ing" data-slot="${slot.id}" data-idx="${idx}" data-pid="${pid}" title="No usado esta vez">×</button>
-          </div>`;
-      }).join("");
-
+    if (slot.optional && !dishes.length && !cooked) { hidden.push(slot); return; }
+    if (!cooked && dishes.length) pendingCount++;
+    const time = planApi.timeOf(slot.id);
+    const rows = dishes.map((d, idx) => {
+      const r = d.recipeId ? recipes.find(x => x.id === d.recipeId) : null;
+      const act = r ? "open-dish" : (cooked ? "none" : "edit-free");
       return `
-        <div class="dish-row">
-          <span class="dish-name" data-act="edit-meal" data-slot="${slot.id}" data-idx="${idx}">${escapeHtml(name)}</span>
-          <button class="dish-remove" data-act="remove-dish" data-slot="${slot.id}" data-idx="${idx}" title="Quitar este plato">×</button>
-        </div>
-        ${rows}
-        ${unmeasuredNames.length ? `<div class="unmeasured-note">También lleva: ${unmeasuredNames.map(escapeHtml).join(", ")} (no medido)</div>` : ""}
-        ${recipe ? (() => {
-          const key = `${slot.id}-${idx}`;
-          const state = dishAddSearch[key];
-          if (!state || !state.open) {
-            return `<button class="add-ing-link" data-act="toggle-add-ing" data-slot="${slot.id}" data-idx="${idx}">+ Añadir ingrediente</button>`;
-          }
-          const candidates = products
-            .filter(p => !(p.id in active) && p.name.toLowerCase().includes((state.filter||"").toLowerCase()))
-            .sort((a, b) => a.name.localeCompare(b.name, "es"))
-            .slice(0, 6);
-          return `
-            <input type="text" class="dish-add-search" data-slot="${slot.id}" data-idx="${idx}" placeholder="Buscar producto…" value="${escapeHtml(state.filter||"")}" style="margin-bottom:6px;">
-            <div style="border:1px solid var(--border);border-radius:var(--radius-s);margin-bottom:10px;max-height:160px;overflow-y:auto;">
-              ${candidates.length === 0 ? `<div style="padding:10px;font-size:12px;color:var(--text-soft);">Sin coincidencias.</div>` : candidates.map(p => `
-                <div class="pick-row" data-act="pick-dish-ing" data-slot="${slot.id}" data-idx="${idx}" data-pid="${p.id}" style="cursor:pointer;padding:8px 10px;">
-                  <div class="pick-name">${escapeHtml(p.name)}</div>
-                  <span class="ing-unit">${unitOf(p).short}</span>
-                </div>`).join("")}
-            </div>
-          `;
-        })() : ""}
-      `;
+        <button class="plan-dish" data-act="${act}" data-slot="${slot.id}" data-idx="${idx}">
+          <span class="plan-thumb">${PLATE_ICON}</span>
+          <span class="plan-dish-name">${escapeHtml(dishName(d))}${r?.minutes ? `<small>${fmtNum(r.minutes)} min</small>` : ""}</span>
+          <span class="plan-chev">›</span>
+        </button>`;
     }).join("");
-
-    const aggIng = Object.entries(aggByProduct);
-
-    html += `
-      <div class="meal-card" data-slot="${slot.id}">
-        <div class="slot-band" style="background:${slot.color};">${slot.label}</div>
-        <div class="meal-card-body">
-          ${dishBlocks}
-          ${dishes.length === 0 ? `
-            <button class="add-meal-btn" data-act="edit-meal" data-slot="${slot.id}">
-              <span class="add-meal-plus">+</span>
-              <span>Añadir plato</span>
-            </button>
-          ` : `
-            <button class="add-dish-link" data-act="edit-meal" data-slot="${slot.id}">+ Añadir otro plato</button>
-          `}
-          ${aggIng.length ? `<div class="meal-actions"><button class="btn btn-primary" data-act="cook-meal" data-slot="${slot.id}">🍳 Cocinar ${slot.label.toLowerCase()}</button></div>` : ""}
-        </div>
+    let note = "";
+    let foot;
+    if (cooked) {
+      const items = cooked.items || [];
+      note = items.length
+        ? `<div class="plan-done-note">Descontado: ${items.map(it => `${escapeHtml(it.name)} ${fmtNum(it.amount)} ${escapeHtml(it.unit || "")}`).join(" · ")}</div>`
+        : `<div class="plan-done-note">Hecho, sin descontar del inventario.</div>`;
+      foot = `<div class="plan-card-foot">
+        ${items.length ? `<button class="plan-add" data-act="modify-cooked" data-slot="${slot.id}">✏️ Modificar</button>` : ""}
+        <button class="plan-add" data-act="undo-done" data-slot="${slot.id}">↩ Deshacer</button></div>`;
+    } else {
+      foot = `<div class="plan-card-foot">
+        <button class="plan-add" data-act="add-dish" data-slot="${slot.id}">+ Añadir plato</button>
+        ${dishes.length ? `<button class="plan-done" data-act="mark-done" data-slot="${slot.id}">✓ Hecho</button>` : ""}</div>`;
+    }
+    cards += `
+      <div class="plan-card ${cooked ? "is-done" : ""}">
+        <div class="plan-card-head"><span>${slot.label}</span>${cooked ? `<span class="plan-time done">✓ Hecho</span>` : time ? `<span class="plan-time">🕘 ${escapeHtml(time)}</span>` : ""}</div>
+        ${rows || `<div class="plan-none">Sin plato asignado</div>`}
+        ${note}${foot}
       </div>`;
   });
-  if (hiddenOptional.length) {
-    html += `<div class="meal-actions" style="margin:4px 0 12px;">${hiddenOptional.map(s => `<button class="add-dish-link" data-act="edit-meal" data-slot="${s.id}">+ ${s.label}</button>`).join("")}</div>`;
-  }
-  $("#menuBody").innerHTML = html;
 
-  $$('[data-act="edit-meal"]').forEach(b => b.addEventListener("click", () => {
-    const idx = b.dataset.idx !== undefined ? Number(b.dataset.idx) : null;
-    openMealSheet(dateStr, b.dataset.slot, idx);
-  }));
-  $$('[data-act="modify-cooked"]').forEach(b => b.addEventListener("click", () => modifyCooked(dateStr, b.dataset.slot)));
-  $$('[data-dish-ing-amount]').forEach(inp => {
-    inp.addEventListener("click", e => e.stopPropagation());
-    inp.addEventListener("focus", () => inp.select());
-    inp.addEventListener("change", () => {
-      const { slot, idx } = inp.dataset;
-      const dishes = getDishes(dateStr, slot);
-      const d = dishes[Number(idx)];
-      const recipe = d.recipeId ? recipes.find(r => r.id === d.recipeId) : null;
-      const pool = recipe ? Object.fromEntries((recipe.ingredients || []).filter(i => i.productId && i.amount != null).map(i => [i.productId, i.amount])) : {};
-      const active = { ...(d.customIngredients || pool) };
-      active[inp.dataset.dishIngAmount] = inp.value === "" ? 0 : Number(inp.value);
-      dishes[Number(idx)] = { ...d, customIngredients: active };
-      saveDishes(dateStr, slot, dishes);
-    });
-  });
-  $$('[data-act="remove-dish-ing"]').forEach(btn => btn.addEventListener("click", e => {
-    e.stopPropagation();
-    const { slot, idx, pid } = btn.dataset;
-    const dishes = getDishes(dateStr, slot);
-    const d = dishes[Number(idx)];
-    const recipe = d.recipeId ? recipes.find(r => r.id === d.recipeId) : null;
-    const pool = recipe ? Object.fromEntries((recipe.ingredients || []).filter(i => i.productId && i.amount != null).map(i => [i.productId, i.amount])) : {};
-    const active = { ...(d.customIngredients || pool) };
-    delete active[pid];
-    dishes[Number(idx)] = { ...d, customIngredients: active };
-    saveDishes(dateStr, slot, dishes);
-  }));
-  $$('[data-act="toggle-add-ing"]').forEach(b => b.addEventListener("click", e => {
-    e.stopPropagation();
-    const key = `${b.dataset.slot}-${b.dataset.idx}`;
-    dishAddSearch[key] = { open: true, filter: "" };
-    renderMenu();
-  }));
-  const dsInput = $(".dish-add-search");
-  if (dsInput) {
-    dsInput.focus();
-    dsInput.selectionStart = dsInput.selectionEnd = dsInput.value.length;
-    dsInput.addEventListener("click", e => e.stopPropagation());
-    dsInput.addEventListener("input", e => {
-      const key = `${dsInput.dataset.slot}-${dsInput.dataset.idx}`;
-      dishAddSearch[key] = { open: true, filter: e.target.value };
-      renderMenu();
-    });
-  }
-  $$('[data-act="pick-dish-ing"]').forEach(row => row.addEventListener("click", e => {
-    e.stopPropagation();
-    const { slot, idx, pid } = row.dataset;
-    const dishes = getDishes(dateStr, slot);
-    const d = dishes[Number(idx)];
-    const recipe = d.recipeId ? recipes.find(r => r.id === d.recipeId) : null;
-    const pool = recipe ? Object.fromEntries((recipe.ingredients || []).filter(i => i.productId && i.amount != null).map(i => [i.productId, i.amount])) : {};
-    const active = { ...(d.customIngredients || pool), [pid]: 1 };
-    dishes[Number(idx)] = { ...d, customIngredients: active };
-    delete dishAddSearch[`${slot}-${idx}`];
-    saveDishes(dateStr, slot, dishes);
-  }));
-  $$('[data-act="remove-dish"]').forEach(b => b.addEventListener("click", e => {
-    e.stopPropagation();
-    removeDish(dateStr, b.dataset.slot, Number(b.dataset.idx));
-  }));
-  $$('[data-act="cook-meal"]').forEach(b => b.addEventListener("click", () => cookMeal(dateStr, b.dataset.slot)));
+  body.innerHTML = `
+    <div class="menu-head">
+      <button class="menu-nav" id="wk-prev" aria-label="Semana anterior">‹</button>
+      <button class="menu-week" id="wk-title"><b>${wk.title}</b><small>${total ? `${done} de ${total} comidas hechas` : "Toca para elegir otra semana"}</small></button>
+      <button class="menu-nav" id="wk-next" aria-label="Semana siguiente">›</button>
+      <button class="menu-nav more" id="menu-more" aria-label="Más opciones">⋯</button>
+    </div>
+    <div class="plan-chips week">${chips}</div>
+    <h2 class="menu-day">${DOW_FULL[dd.getDay()]}${tag ? `<span>${tag}</span>` : ""}</h2>
+    ${cards}
+    ${hidden.length ? `<div class="plan-pills">${hidden.map(s => `<button class="plan-pill" data-act="add-dish" data-slot="${s.id}">+ ${s.label}</button>`).join("")}</div>` : ""}
+    ${pendingCount >= 2 ? `<button class="plan-cta soft" data-act="day-done">✓ Marcar el día como hecho</button>` : ""}`;
+
+  body.onclick = e => {
+    const chip = e.target.closest("[data-off]");
+    if (chip) { selectedDayOffset = Number(chip.dataset.off); renderMenu(); return; }
+    const id = e.target.closest("button")?.id;
+    if (id === "wk-prev") { selectedDayOffset -= 7; renderMenu(); return; }
+    if (id === "wk-next") { selectedDayOffset += 7; renderMenu(); return; }
+    if (id === "wk-title") { openCalendarPicker(); return; }
+    if (id === "menu-more") { openMenuMore(); return; }
+    const b = e.target.closest("[data-act]");
+    if (!b) return;
+    const slot = b.dataset.slot, idx = b.dataset.idx !== undefined ? Number(b.dataset.idx) : null;
+    switch (b.dataset.act) {
+      case "open-dish": planApi.openDish(dateStr, slot, idx, !!getSlotData(dateStr, slot).cooked); break;
+      case "edit-free": openMealSheet(dateStr, slot, idx, "free"); break;
+      case "add-dish": planApi.openAdd(dateStr, slot); break;
+      case "mark-done": markDone(dateStr, slot); break;
+      case "undo-done": undoDone(dateStr, slot); break;
+      case "modify-cooked": modifyCooked(dateStr, slot); break;
+      case "day-done": markDayDone(dateStr); break;
+    }
+  };
 }
+
+function openMenuMore() {
+  const mon = mondayOffsetOf(selectedDayOffset);
+  const wk = weekName(mon);
+  const item = (id, icon, title, sub) => `
+    <div class="option-card" id="${id}"><div class="oc-icon">${icon}</div>
+      <div class="oc-text"><div class="oc-title">${title}</div><div class="oc-sub">${sub}</div></div>
+      <div class="oc-chevron">›</div></div>`;
+  $("#modalRoot").innerHTML = `
+    <div class="overlay" id="ovM"><div class="sheet">
+      <h3>Menú</h3>
+      ${item("mm-apply", "📅", `Aplicar el plan a ${wk.lower}`, "Rellena de lunes a domingo con el plan base")}
+      ${item("mm-week", "🗓️", "Resumen de la semana", "Todas las comidas de un vistazo")}
+      ${item("mm-base", "🥗", "Ver plan base (Día 1–7)", "La plantilla original, para consultarla o ajustarla")}
+      ${item("mm-load", "📥", "Cargar o actualizar el plan", "Desde el fichero JSON de tu nutricionista")}
+      <div class="sheet-actions" style="margin-top:4px;"><button class="btn btn-secondary btn-block" id="mm-close">Cerrar</button></div>
+    </div></div>`;
+  $("#mm-close").addEventListener("click", closeSheet);
+  $("#ovM").addEventListener("click", e => { if (e.target.id === "ovM") closeSheet(); });
+  $("#mm-apply").addEventListener("click", () => planApi.openApply(weekDates(mon), wk.lower));
+  $("#mm-week").addEventListener("click", openWeekView);
+  $("#mm-base").addEventListener("click", () => planApi.openBase(1));
+  $("#mm-load").addEventListener("click", () => planApi.openImport());
+}
+
+// ---------- Compra a partir del menú planificado ----------
+function openMenuShopSheet() {
+  const todayDow = (new Date().getDay() + 6) % 7;
+  const periods = [
+    { id: "rest", title: "Lo que queda de esta semana", sub: "Desde hoy hasta el domingo", offs: Array.from({ length: 7 - todayDow }, (_, i) => i) },
+    { id: "next", title: "La próxima semana", sub: "De lunes a domingo", offs: Array.from({ length: 7 }, (_, i) => 7 - todayDow + i) }
+  ];
+  $("#modalRoot").innerHTML = `
+    <div class="overlay" id="ovMS"><div class="sheet">
+      <h3>Compra del menú</h3>
+      <p class="plan-soft" style="margin:0 0 10px;">Calcula lo que falta según los platos planificados que aún no están hechos.</p>
+      ${periods.map(x => `<div class="option-card" data-p="${x.id}"><div class="oc-icon">🍽️</div><div class="oc-text"><div class="oc-title">${x.title}</div><div class="oc-sub">${x.sub}</div></div><div class="oc-chevron">›</div></div>`).join("")}
+      <div class="sheet-actions" style="margin-top:4px;"><button class="btn btn-secondary btn-block" id="ms-close">Cerrar</button></div>
+    </div></div>`;
+  $("#ms-close").addEventListener("click", closeSheet);
+  $("#ovMS").addEventListener("click", e => { if (e.target.id === "ovMS") closeSheet(); });
+  $$("[data-p]").forEach(c => c.addEventListener("click", () => {
+    const per = periods.find(x => x.id === c.dataset.p);
+    const ids = [];
+    per.offs.forEach(off => {
+      const ds = dateStrFor(off);
+      MEAL_SLOTS.forEach(slot => {
+        const { dishes, cooked } = getSlotData(ds, slot.id);
+        if (cooked) return;
+        dishes.forEach(d => { if (d.recipeId && recipes.some(r => r.id === d.recipeId)) ids.push(d.recipeId); });
+      });
+    });
+    if (!ids.length) {
+      openConfirm("Nada que calcular", "No hay platos con receta pendientes en ese periodo.", "Entendido", closeSheet);
+      return;
+    }
+    planApi.openShop(ids, "Compra del menú");
+  }));
+}
+$("#btnMenuShop").addEventListener("click", openMenuShopSheet);
 
 // Selector genérico de ingredientes (checks + cantidad + buscar más), reutilizado por
 // "Cocinar" y por "Ajustar ingredientes" de un plato concreto.
-function openIngredientPickerSheet({ title, hint, pool, initialSelected, confirmLabel, onConfirm }) {
+function openIngredientPickerSheet({ title, hint, pool, initialSelected, confirmLabel, onConfirm, altLabel, onAlt }) {
   const selected = { ...initialSelected };
   let filterText = "";
 
@@ -854,10 +832,12 @@ function openIngredientPickerSheet({ title, hint, pool, initialSelected, confirm
             <button class="btn btn-secondary" id="cook-cancel">Cancelar</button>
             <button class="btn btn-primary" id="cook-confirm">${confirmLabel}</button>
           </div>
+          ${altLabel ? `<button class="btn btn-secondary btn-block" id="cook-alt" style="margin-top:8px;">${altLabel}</button>` : ""}
         </div>
       </div>`;
     $("#modalRoot").innerHTML = html;
     $("#cook-cancel").addEventListener("click", closeSheet);
+    $("#cook-alt")?.addEventListener("click", onAlt);
     $("#ovC").addEventListener("click", e => { if (e.target.id === "ovC") closeSheet(); });
 
     $$('[data-toggle-pid]').forEach(box => {
@@ -871,7 +851,16 @@ function openIngredientPickerSheet({ title, hint, pool, initialSelected, confirm
     $$('[data-cook-amount]').forEach(inp => {
       inp.addEventListener("click", e => e.stopPropagation());
       inp.addEventListener("input", () => { selected[inp.dataset.cookAmount] = inp.value === "" ? 0 : Number(inp.value); });
-      inp.addEventListener("change", () => render());
+      inp.addEventListener("change", () => {
+        // actualiza "quedaría" sin reconstruir la hoja (si no, el primer toque en el botón se pierde)
+        const pr = products.find(x => x.id === inp.dataset.cookAmount);
+        const el = inp.closest(".pick-row")?.querySelector(".pick-name-sub.after");
+        if (pr && el) {
+          const after = Math.round((pr.stock - (Number(inp.value) || 0) + Number.EPSILON) * 100) / 100;
+          el.textContent = `quedaría ${fmtNum(after)} ${unitOf(pr).short}`;
+          el.classList.toggle("neg", after < 0);
+        }
+      });
       inp.addEventListener("focus", () => inp.select());
     });
     $$('[data-remove-extra]').forEach(btn => btn.addEventListener("click", e => {
@@ -897,57 +886,84 @@ function openIngredientPickerSheet({ title, hint, pool, initialSelected, confirm
   render();
 }
 
-function cookMeal(dateStr, slotId) {
+function markDone(dateStr, slotId) {
   const dishes = getDishes(dateStr, slotId);
-  const pool = {}; // productId -> cantidad habitual (el conjunto de ingredientes que suele usar esta franja)
-  const initialSelected = {}; // parte de lo que ya se ve activo en la vista previa de cada plato
+  if (!dishes.length) return;
+  const dishNames = dishes.map(dishName).filter(Boolean);
+  const pool = {}; // productId -> cantidad habitual
   dishes.forEach(d => {
     if (!d.recipeId) return;
     const r = recipes.find(x => x.id === d.recipeId);
     if (!r) return;
-    (r.ingredients || []).forEach(ing => {
-      if (!ing.productId || ing.amount == null) return;
-      pool[ing.productId] = (pool[ing.productId] || 0) + ing.amount;
-    });
-    const dishPool = Object.fromEntries((r.ingredients || []).filter(i => i.productId && i.amount != null).map(i => [i.productId, i.amount]));
-    const active = d.customIngredients || dishPool;
-    Object.entries(active).forEach(([pid, amt]) => {
-      initialSelected[pid] = (initialSelected[pid] || 0) + amt;
-    });
+    const base = Object.fromEntries((r.ingredients || []).filter(i => i.productId && i.amount != null).map(i => [i.productId, i.amount]));
+    Object.entries(d.customIngredients || base).forEach(([pid, amt]) => { pool[pid] = (pool[pid] || 0) + amt; });
   });
-  if (Object.keys(pool).length === 0) return;
-
+  // Solo se ofrece descontar lo que tiene existencias; lo demás (stock 0) se deja sin marcar para no dejar el inventario en negativo
+  Object.keys(pool).forEach(pid => { const p = products.find(x => x.id === pid); if (!p) delete pool[pid]; });
+  const initialSelected = Object.fromEntries(Object.entries(pool).filter(([pid]) => (products.find(x => x.id === pid)?.stock || 0) > 0));
   const slotLabel = MEAL_SLOTS.find(s => s.id === slotId)?.label || "";
+  const finish = (items, deducted) => saveCooked(dateStr, slotId, { items, dishNames, deducted, savedAt: new Date().toISOString() });
+  if (!Object.keys(initialSelected).length) {
+    openConfirm("Marcar como hecho", `${slotLabel}: ${dishNames.join(", ")}. No hay existencias de estos ingredientes en el inventario, así que no se descuenta nada.`, "Hecho", () => { finish([], false); closeSheet(); });
+    return;
+  }
   openIngredientPickerSheet({
-    title: "Cocinar " + slotLabel.toLowerCase(),
-    hint: "Marca lo que habéis usado esta vez — nada se resta hasta que lo selecciones.",
+    title: "Hecho · " + slotLabel.toLowerCase(),
+    hint: "Marca lo que habéis usado para descontarlo del inventario, o pulsa «Solo marcar como hecho».",
     pool,
     initialSelected,
-    confirmLabel: "Cocinar",
-    onConfirm: (entries) => {
-      if (entries.length === 0) { closeSheet(); return; }
-      openConfirm(
-        "Confirmar",
-        "Se restará esto de tu inventario y quedará guardado en el Historial. Los ingredientes habituales de la receta no cambian, solo lo que va a pasar ahora.",
-        "Cocinar",
-        () => {
-          entries.forEach(([pid, amt]) => {
-            const p = products.find(x => x.id === pid);
-            if (!p) return;
-            const next = Math.round((p.stock - amt + Number.EPSILON) * 100) / 100;
-            updateProduct(p.id, { stock: next });
-          });
-          const items = entries.map(([pid, amt]) => {
-            const p = products.find(x => x.id === pid);
-            return { productId: pid, name: p ? p.name : "", amount: amt, unit: p ? unitOf(p).short : "" };
-          });
-          const dishNames = dishes.map(d => d.recipeName || d.freeText || "").filter(Boolean);
-          saveCooked(dateStr, slotId, { items, dishNames });
-          closeSheet();
-        }
-      );
+    confirmLabel: "Hecho y descontar",
+    altLabel: "Solo marcar como hecho",
+    onAlt: () => { finish([], false); closeSheet(); },
+    onConfirm: entries => {
+      entries.forEach(([pid, amt]) => {
+        const p = products.find(x => x.id === pid);
+        if (p) updateProduct(p.id, { stock: Math.round((p.stock - amt + Number.EPSILON) * 100) / 100 });
+      });
+      const items = entries.map(([pid, amt]) => {
+        const p = products.find(x => x.id === pid);
+        return { productId: pid, name: p ? p.name : "", amount: amt, unit: p ? unitOf(p).short : "" };
+      });
+      finish(items, items.length > 0);
+      closeSheet();
     }
   });
+}
+
+function undoDone(dateStr, slotId) {
+  const { cooked } = getSlotData(dateStr, slotId);
+  if (!cooked) return;
+  const items = cooked.items || [];
+  openConfirm(
+    "Deshacer",
+    items.length ? `La comida vuelve a pendiente y se devuelven al inventario los ${items.length} producto(s) descontados.` : "La comida vuelve a pendiente.",
+    "Deshacer",
+    () => {
+      items.forEach(it => {
+        const p = products.find(x => x.id === it.productId);
+        if (p) updateProduct(p.id, { stock: Math.round((p.stock + it.amount + Number.EPSILON) * 100) / 100 });
+      });
+      saveCooked(dateStr, slotId, null);
+      closeSheet();
+    }
+  );
+}
+
+function markDayDone(dateStr) {
+  const pending = MEAL_SLOTS.filter(s => { const x = getSlotData(dateStr, s.id); return x.dishes.length && !x.cooked; });
+  if (!pending.length) return;
+  openConfirm(
+    "Marcar el día como hecho",
+    `Se marcan como hechas ${pending.length} comidas (${pending.map(s => s.label.toLowerCase()).join(", ")}). No se descuenta nada del inventario; para descontar, usa «✓ Hecho» en cada comida.`,
+    "Marcar todo",
+    async () => {
+      for (const s of pending) {
+        const dishNames = getDishes(dateStr, s.id).map(dishName).filter(Boolean);
+        await saveCooked(dateStr, s.id, { items: [], dishNames, deducted: false, savedAt: new Date().toISOString() });
+      }
+      closeSheet();
+    }
+  );
 }
 
 function modifyCooked(dateStr, slotId) {
@@ -999,7 +1015,7 @@ function modifyCooked(dateStr, slotId) {
           if (items.length === 0) {
             saveCooked(dateStr, slotId, null); // ya no queda nada usado: vuelve a pendiente
           } else {
-            saveCooked(dateStr, slotId, { items, dishNames: cooked.dishNames });
+            saveCooked(dateStr, slotId, { ...cooked, items });
           }
           closeSheet();
         }
@@ -1008,7 +1024,7 @@ function modifyCooked(dateStr, slotId) {
   });
 }
 
-function openMealSheet(dateStr, slotId, dishIndex) {
+function openMealSheet(dateStr, slotId, dishIndex, startAt) {
   const slotLabel = MEAL_SLOTS.find(s=>s.id===slotId).label;
   const dayLabel = labelFor(selectedDayOffset).dname;
   const isEditingDish = dishIndex !== null && dishIndex !== undefined;
@@ -1026,14 +1042,6 @@ function openMealSheet(dateStr, slotId, dishIndex) {
       <div class="overlay" id="ov">
         <div class="sheet">
           <h3>${isEditingDish ? "Modificar plato" : "Añadir plato"} · ${slotLabel} — ${escapeHtml(dayLabel)}</h3>
-          <div class="option-card" id="opt-existing">
-            <div class="oc-icon">📖</div>
-            <div class="oc-text">
-              <div class="oc-title">Elegir receta guardada</div>
-              <div class="oc-sub">${recipes.length ? `${recipes.length} receta(s) en tu recetario` : "Aún no tienes ninguna guardada"}</div>
-            </div>
-            <div class="oc-chevron">›</div>
-          </div>
           <div class="option-card" id="opt-suggest">
             <div class="oc-icon">💡</div>
             <div class="oc-text">
@@ -1074,7 +1082,6 @@ function openMealSheet(dateStr, slotId, dishIndex) {
     $("#modalRoot").innerHTML = html;
     $("#m-cancel").addEventListener("click", closeSheet);
     $("#ov").addEventListener("click", e => { if (e.target.id === "ov") closeSheet(); });
-    $("#opt-existing").addEventListener("click", renderPickExisting);
     $("#opt-suggest").addEventListener("click", () => openSuggestionsSheet());
     $("#opt-new").addEventListener("click", () => {
       openRecipeEditor(null, (id, name) => {
@@ -1130,6 +1137,7 @@ function openMealSheet(dateStr, slotId, dishIndex) {
           </div>
           <div class="sheet-actions">
             <button class="btn btn-secondary" id="m-back">‹ Volver</button>
+            ${isEditingDish ? `<button class="btn btn-secondary" id="m-del" style="color:var(--danger);">Quitar</button>` : ""}
             <button class="btn btn-primary" id="m-save">Guardar</button>
           </div>
         </div>
@@ -1138,6 +1146,7 @@ function openMealSheet(dateStr, slotId, dishIndex) {
     $("#m-back").addEventListener("click", renderHome);
     $("#ovF").addEventListener("click", e => { if (e.target.id === "ovF") closeSheet(); });
     $("#m-free").focus();
+    $("#m-del")?.addEventListener("click", () => { removeDish(dateStr, slotId, dishIndex); closeSheet(); });
     $("#m-save").addEventListener("click", () => {
       const free = $("#m-free").value.trim();
       if (!free) { closeSheet(); return; }
@@ -1146,7 +1155,13 @@ function openMealSheet(dateStr, slotId, dishIndex) {
     });
   };
 
-  renderHome();
+  const starts = {
+    new: () => openRecipeEditor(null, (id, name) => applyDish({ recipeId: id, recipeName: name })),
+    free: renderFreeText,
+    suggest: () => openSuggestionsSheet(),
+    inspiration: () => openInspirationSheet()
+  };
+  (starts[startAt] || renderHome)();
 }
 
 // ---------- Recetas ----------
@@ -1368,100 +1383,6 @@ function computeRecipeMatches() {
   });
   scored.sort((a, b) => b.pct - a.pct || b.total - a.total);
   return { scored, withoutIngredients: recipes.length - withIng.length };
-}
-
-// ---------- Importar semana (Comida/Cena) desde el PDF de la dietista ----------
-function openImportWeekSheet() {
-  let parsedDays = null;
-  let status = "";
-  let startDate = dateStrFor(0); // por defecto, hoy = Día 1
-
-  const render = () => {
-    const html = `
-      <div class="overlay" id="ovW">
-        <div class="sheet">
-          <h3>Importar semana (PDF)</h3>
-          <div class="field"><label>PDF del plan (la tabla semanal, ej. página 2 de DietoPro)</label>
-            <input type="file" id="w-file" accept="application/pdf">
-          </div>
-          <div class="field"><label>¿Qué fecha es el "Día 1" del PDF?</label>
-            <input type="date" id="w-start" value="${startDate}">
-          </div>
-          ${status ? `<div class="tip">${status}</div>` : ""}
-          ${!parsedDays ? `
-            <button class="btn btn-primary btn-block" id="w-analyze" style="margin-top:6px;">Analizar PDF</button>
-          ` : `
-            <div style="font-size:12px;color:var(--text-soft);margin-bottom:10px;">Revisa y corrige antes de confirmar.</div>
-            <div id="w-list">
-              ${parsedDays.map((d, i) => {
-                const date = new Date(startDate + "T00:00:00");
-                date.setDate(date.getDate() + i);
-                const label = date.toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" });
-                return `
-                <div class="meal-card">
-                  <div class="slot-label">Día ${d.dayNum} — ${label}</div>
-                  <div class="field" style="margin-bottom:8px;"><label>Desayuno</label><input type="text" data-day="${i}" data-slot="desayuno" value="${escapeHtml(d.desayuno||"")}"></div>
-                  <div class="field" style="margin-bottom:8px;"><label>Comida</label><input type="text" data-day="${i}" data-slot="comida" value="${escapeHtml(d.comida)}"></div>
-                  <div class="field" style="margin-bottom:0;"><label>Cena</label><input type="text" data-day="${i}" data-slot="cena" value="${escapeHtml(d.cena)}"></div>
-                </div>`;
-              }).join("")}
-            </div>
-          `}
-          <div class="sheet-actions" style="margin-top:14px;">
-            <button class="btn btn-secondary" id="w-cancel">Cancelar</button>
-            ${parsedDays ? `<button class="btn btn-primary" id="w-confirm">Añadir al menú</button>` : ""}
-          </div>
-        </div>
-      </div>`;
-    $("#modalRoot").innerHTML = html;
-    $("#w-cancel").addEventListener("click", closeSheet);
-    $("#ovW").addEventListener("click", e => { if (e.target.id === "ovW") closeSheet(); });
-    $("#w-start")?.addEventListener("change", e => { startDate = e.target.value; render(); });
-
-    $("#w-analyze")?.addEventListener("click", async () => {
-      const file = $("#w-file").files[0];
-      if (!file) { status = "⚠️ Elige antes un fichero PDF."; render(); return; }
-      status = "Analizando PDF…";
-      render();
-      try {
-        const buf = await file.arrayBuffer();
-        const result = await extractWeeklyMenuFromPdf(buf);
-        if (!result.ok) {
-          status = "⚠️ No he encontrado la tabla semanal (Día 1...7) en este PDF. ¿Es la página correcta?";
-          parsedDays = null;
-          render();
-          return;
-        }
-        parsedDays = result.days;
-        status = `✅ Semana detectada en la página ${result.page}. Revisa cada día antes de confirmar.`;
-      } catch (e) {
-        status = "⚠️ Error leyendo el PDF: " + (e.message || e);
-        parsedDays = null;
-      }
-      render();
-    });
-
-    $$('#w-list input[data-day]').forEach(inp => {
-      inp.addEventListener("input", () => {
-        parsedDays[Number(inp.dataset.day)][inp.dataset.slot] = inp.value;
-      });
-    });
-
-    $("#w-confirm")?.addEventListener("click", () => {
-      openConfirm("Añadir al menú", "Se rellenarán Comida y Cena de estos 7 días. Si un día ya tenía algo planificado, se sobrescribirá.", "Confirmar", () => {
-        parsedDays.forEach((d, i) => {
-          const date = new Date(startDate + "T00:00:00");
-          date.setDate(date.getDate() + i);
-          const dateStr = date.toISOString().slice(0, 10);
-          if (d.desayuno) setMealSlot(dateStr, "desayuno", { recipeId: null, freeText: d.desayuno });
-          if (d.comida) setMealSlot(dateStr, "comida", { recipeId: null, freeText: d.comida });
-          if (d.cena) setMealSlot(dateStr, "cena", { recipeId: null, freeText: d.cena });
-        });
-        closeSheet();
-      });
-    });
-  };
-  render();
 }
 
 function openSuggestionsSheet() {
@@ -2305,6 +2226,5 @@ function renderAll() {
   renderMenu();
   renderCompra();
   renderHistorial();
-  planApi.render();
 }
 renderAll();

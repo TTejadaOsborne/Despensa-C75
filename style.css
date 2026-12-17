@@ -1,19 +1,19 @@
 :root {
   --plan: #0B7A8F; --plan-soft: #E0F2F5; --plan-bg: #F1F4F5; --plan-text: #2B3A42;
-  --bg: #FBFAF6;
+  --bg: #F1F4F5;
   --surface: #FFFFFF;
-  --border: #E4DFD3;
-  --text: #23241F;
-  --text-soft: #6B6A5E;
-  --primary: #2F5233;
-  --primary-soft: #E7EEE3;
+  --border: #E1E8EA;
+  --text: #2B3A42;
+  --text-soft: #6B7C84;
+  --primary: #0B7A8F;
+  --primary-soft: #E0F2F5;
   --accent: #E8A33D;
   --accent-soft: #FBF0DA;
   --danger: #B23A48;
   --danger-soft: #F7E5E3;
   --radius-s: 8px;
-  --radius-m: 14px;
-  --radius-l: 20px;
+  --radius-m: 18px;
+  --radius-l: 24px;
   --shadow: 0 1px 2px rgba(35,36,31,0.06), 0 4px 12px rgba(35,36,31,0.05);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
@@ -32,8 +32,8 @@ html, body {
 }
 
 h1, h2, h3, .display {
-  font-family: "Fraunces", Georgia, serif;
-  font-weight: 600;
+  font-family: "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-weight: 700;
   letter-spacing: -0.01em;
   margin: 0;
 }
@@ -103,7 +103,7 @@ main {
 /* Metrics row */
 .metrics {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 16px;
 }
@@ -114,7 +114,7 @@ main {
   padding: 12px;
   text-align: center;
 }
-.metric .num { font-family: "Fraunces", serif; font-size: 24px; font-weight: 600; }
+.metric .num { font-family: inherit; font-weight: 700; font-size: 24px; font-weight: 600; }
 .metric .label { font-size: 11px; color: var(--text-soft); margin-top: 2px; }
 .metric.warn .num { color: var(--danger); }
 
@@ -396,7 +396,7 @@ main {
 .cal-dot { width: 5px; height: 5px; border-radius: 50%; }
 .cal-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .cal-nav button { background: none; border: none; font-size: 20px; color: var(--primary); cursor: pointer; padding: 4px 10px; }
-.cal-nav .cal-title { font-family: "Fraunces", serif; font-size: 16px; font-weight: 600; text-transform: capitalize; }
+.cal-nav .cal-title { font-family: inherit; font-weight: 700; font-size: 16px; font-weight: 600; text-transform: capitalize; }
 .week-table { display: flex; flex-direction: column; gap: 2px; max-height: 60vh; overflow-y: auto; }
 .week-row {
   display: grid;
@@ -786,7 +786,7 @@ nav.tabbar .badge {
   color: var(--text-soft);
 }
 .empty .glyph { font-size: 32px; margin-bottom: 10px; }
-.empty .title { font-family: "Fraunces", serif; font-size: 17px; color: var(--text); margin-bottom: 4px; }
+.empty .title { font-family: inherit; font-weight: 700; font-size: 17px; color: var(--text); margin-bottom: 4px; }
 .empty p { font-size: 13px; margin: 0; }
 
 /* Modal / dialog */
@@ -1066,3 +1066,45 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
 .plan-edit-bot .pe-g { width: 84px; border: 1.5px solid #E1E8EA; border-radius: 10px; padding: 9px 10px; font: inherit; font-size: 15px; background: #fff; }
 .plan-edit-bot span { color: #6B7C84; font-size: 14px; }
 .plan-edit-bot .pe-link { flex: 1; min-width: 0; border: 1.5px solid #E1E8EA; border-radius: 10px; padding: 9px 8px; font: inherit; font-size: 14px; background: #fff; }
+
+
+/* ===== Menú semanal en estilo Plan ===== */
+.menu-head { display: flex; align-items: center; gap: 6px; margin: 8px 0 10px; }
+.menu-nav { flex: 0 0 auto; width: 42px; height: 42px; border: 0; border-radius: 50%; background: #fff; color: var(--plan); font-size: 24px; line-height: 1; box-shadow: var(--shadow); cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0 0 3px; }
+.menu-nav.more { font-size: 22px; padding-bottom: 6px; }
+.menu-week { flex: 1; min-width: 0; border: 0; background: none; text-align: center; cursor: pointer; color: var(--plan-text); padding: 2px 4px; }
+.menu-week b { display: block; font-size: 19px; font-weight: 700; }
+.menu-week small { display: block; font-size: 12px; color: var(--text-soft); margin-top: 1px; }
+.plan-chips.week { gap: 6px; padding-bottom: 8px; }
+.plan-chips.week .plan-chip { position: relative; flex: 1 1 0; min-width: 0; padding: 12px 0 14px; font-size: 13px; text-align: center; }
+.plan-chips.week .plan-chip.is-today:not(.active) { color: var(--plan); box-shadow: inset 0 0 0 2px var(--plan), var(--shadow); }
+.chip-mark { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .45; font-style: normal; }
+.chip-mark.done { width: auto; height: auto; background: none; opacity: 1; font-size: 10px; line-height: 1; bottom: 3px; color: #2E7D4F; font-weight: 800; }
+.plan-chip.active .chip-mark.done { color: #fff; }
+.menu-day { font-size: 26px; margin: 6px 4px 12px; color: var(--plan-text); display: flex; align-items: baseline; gap: 10px; }
+.menu-day span { font-size: 13px; font-weight: 700; color: var(--plan); background: var(--plan-soft); padding: 4px 10px; border-radius: 999px; }
+.plan-card-foot { display: flex; justify-content: space-between; align-items: center; }
+.plan-card-foot .plan-add { width: auto; }
+.plan-done { border: 0; background: var(--plan); color: #fff; font: inherit; font-weight: 700; font-size: 13px; padding: 8px 16px; border-radius: 999px; margin-right: 14px; cursor: pointer; }
+.plan-time.done { background: #E3F3E8; color: #2E7D4F; font-weight: 700; }
+.plan-card.is-done .plan-thumb { background: #E3F3E8; color: #2E7D4F; }
+.plan-done-note { padding: 10px 18px 2px; font-size: 12.5px; color: #6B7C84; line-height: 1.35; }
+.plan-pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 14px; }
+.plan-screen .plan-pills { margin: 0 0 10px; }
+.plan-cta.soft { background: var(--plan-soft); color: var(--plan); margin: 4px 0 14px; }
+.plan-sec-h { padding: 14px 16px 6px; font-size: 12px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: #7B8A91; }
+.plan-check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; margin: 4px 0 8px; }
+.plan-check input { width: 20px; height: 20px; margin-top: 1px; accent-color: #0B7A8F; }
+.plan-tabs.seg { margin: 6px 0 14px; background: #fff; box-shadow: var(--shadow); }
+.plan-tabs.seg button.on { background: var(--plan-soft); color: var(--plan); box-shadow: none; }
+
+/* Calendario por semanas */
+.cal-grid-head { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-bottom: 2px; }
+.cal-weeks { display: flex; flex-direction: column; gap: 4px; }
+.cal-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; padding: 3px; border-radius: 16px; border: 2px solid transparent; cursor: pointer; }
+.cal-week.selected-week { background: var(--plan-soft); border-color: var(--plan); }
+.cal-week .cal-day { border: 0; background: none; border-radius: 12px; }
+.cal-week .cal-day.out { opacity: .38; }
+.cal-week .cal-day.today { background: #fff; box-shadow: inset 0 0 0 2px var(--plan); color: var(--plan); }
+.cal-tick { font-size: 10px; line-height: 5px; color: #2E7D4F; font-weight: 800; }
+.cal-dots { height: 8px; align-items: center; justify-content: center; }

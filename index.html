@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Despensa</title>
-<meta name="theme-color" content="#2F5233">
+<meta name="theme-color" content="#0B7A8F">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -35,38 +35,35 @@
     </section>
 
     <!-- MENÚ -->
-    <section class="view" id="view-menu">
-      <div class="day-tabs-row">
-        <div class="day-tabs" id="dayTabs"></div>
-        <button class="cal-btn" id="btnOpenCalendar" title="Ir a una fecha">📅</button>
-        <button class="cal-btn" id="btnWeekView" title="Ver semana">🗓️</button>
-      </div>
-      <div id="menuBody"></div>
-    </section>
-
-    <!-- PLAN -->
-    <section class="view" id="view-plan"><div id="planBody"></div></section>
+    <section class="view" id="view-menu"><div id="menuBody"></div></section>
 
     <!-- COMPRA -->
     <section class="view" id="view-compra">
-      <div class="section-head">
-        <h2>Lista de la compra</h2>
-        <button class="mini-link" id="btnWhatsapp">Enviar por WhatsApp</button>
+      <div class="plan-tabs seg" id="shopTabs">
+        <button data-st="lista" class="on">Lista</button>
+        <button data-st="historial">Historial</button>
       </div>
-      <div class="shop-progress"><div class="shop-progress-bar" id="shopProgressBar" style="width:0%"></div></div>
-      <div id="shopList"></div>
-      <button class="btn btn-primary btn-block" id="btnConfirmPurchase" style="margin-top:14px;">Confirmar compra</button>
-    </section>
-
-    <!-- HISTORIAL -->
-    <section class="view" id="view-historial">
-      <div class="section-head"><h2>Historial de compras</h2>
-        <span style="display:flex;gap:12px;">
-          <button class="mini-link" id="btnExportBackup">⬇️ Exportar copia</button>
-          <button class="mini-link" id="btnClearHistory" style="color:var(--danger);">🗑️ Borrar historial</button>
-        </span>
+      <div id="shopPane">
+        <div class="section-head">
+          <h2>Lista de la compra</h2>
+          <span style="display:flex;gap:12px;">
+            <button class="mini-link" id="btnMenuShop">🍽️ Del menú</button>
+            <button class="mini-link" id="btnWhatsapp">WhatsApp</button>
+          </span>
+        </div>
+        <div class="shop-progress"><div class="shop-progress-bar" id="shopProgressBar" style="width:0%"></div></div>
+        <div id="shopList"></div>
+        <button class="btn btn-primary btn-block" id="btnConfirmPurchase" style="margin-top:14px;">Confirmar compra</button>
       </div>
-      <div id="histList"></div>
+      <div id="histPane" style="display:none;">
+        <div class="section-head"><h2>Compras anteriores</h2>
+          <span style="display:flex;gap:12px;">
+            <button class="mini-link" id="btnExportBackup">⬇️ Copia</button>
+            <button class="mini-link" id="btnClearHistory" style="color:var(--danger);">🗑️ Borrar</button>
+          </span>
+        </div>
+        <div id="histList"></div>
+      </div>
     </section>
 
   </main>
@@ -75,15 +72,6 @@
     <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="M3 9h18l-1.4 10.3a2 2 0 0 1-2 1.7H6.4a2 2 0 0 1-2-1.7L3 9z"/>
       <path d="M8 9V6a4 4 0 0 1 8 0v3"/>
-    </svg>
-    <span class="fab-badge">+</span>
-  </button>
-  <button class="fab" id="fabNewRecipe" title="Nueva receta" style="display:none;">
-    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M6 2v7a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2V2"/>
-      <path d="M8 11v11"/>
-      <path d="M16 2c-1.4 0-2.5 1.8-2.5 5.5S14.6 12 16 12s2.5-1.3 2.5-4.5S17.4 2 16 2z"/>
-      <path d="M16 12v10"/>
     </svg>
     <span class="fab-badge">+</span>
   </button>
@@ -103,15 +91,9 @@
     <button class="tab-btn" data-view="menu">
       <span class="tab-icon">📋</span><span class="tab-label">Menú</span>
     </button>
-    <button class="tab-btn" data-view="plan">
-      <span class="tab-icon">🥗</span><span class="tab-label">Plan</span>
-    </button>
     <button class="tab-btn" data-view="compra">
       <span class="tab-icon">🛒</span><span class="tab-label">Compra</span>
       <span class="badge" id="shopBadge" style="display:none;">0</span>
-    </button>
-    <button class="tab-btn" data-view="historial">
-      <span class="tab-icon">🕓</span><span class="tab-label">Historial</span>
     </button>
   </nav>
 

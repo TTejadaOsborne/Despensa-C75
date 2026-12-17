@@ -15,7 +15,7 @@ export const PLAN_SLOTS = [
 const planRef = doc(db, "state", "plan");
 const COUNT_UNITS = ["ud", "bolsa", "bote", "paquete"];
 
-const PLATE_ICON = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="2.6"/><path d="M3.5 4v5.5a1.6 1.6 0 0 0 1.6 1.6H6V20M5.2 4v5M7 4v5M20.5 4c-1.6 1.2-2.5 3.2-2.5 5.5V13h2.5V20"/></svg>`;
+export const PLATE_ICON = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="2.6"/><path d="M3.5 4v5.5a1.6 1.6 0 0 0 1.6 1.6H6V20M5.2 4v5M7 4v5M20.5 4c-1.6 1.2-2.5 3.2-2.5 5.5V13h2.5V20"/></svg>`;
 
 const svg = (inner, w = 20) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
 const ICON_BACK = svg(`<path d="M15 5l-7 7 7 7"/>`, 26);
@@ -27,9 +27,8 @@ const ICON_SWAP = svg(`<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>`,
 export function initPlan(ctx) {
   const { $, $$, escapeHtml, fmtNum, unitOf, openConfirm, closeSheet } = ctx;
   let plan = null;
-  let planDay = 1;
 
-  onSnapshot(planRef, snap => { plan = snap.exists() ? snap.data() : null; render(); });
+  onSnapshot(planRef, snap => { plan = snap.exists() ? snap.data() : null; ctx.onPlanChange?.(); });
 
   const recipeById = id => ctx.getRecipes().find(r => r.id === id);
   const productById = id => ctx.getProducts().find(p => p.id === id);
@@ -99,36 +98,44 @@ export function initPlan(ctx) {
     await new Promise(res => setTimeout(res, 60)); // deja que llegue el snapshot local
   }
 
-  // ---------- Pantalla principal ----------
-  function render() {
-    const body = $("#planBody");
-    if (!body) return;
-    if (!plan || !(plan.days || []).length) {
-      body.innerHTML = `
-        <div class="plan-empty">
-          <div class="plan-empty-icon">${PLATE_ICON}</div>
-          <h3>Todavía no hay plan</h3>
-          <p>Carga el plan de tu nutricionista desde el fichero que te pasó Claude. Se guarda en tu base de datos y desde ahí lo puedes editar.</p>
-          <button class="btn btn-primary" id="plan-import-first">Cargar plan</button>
-        </div>`;
-      $("#plan-import-first").addEventListener("click", () => openImportSheet());
-      return;
+  // ---------- Destino de un plato: plan base (Día N) o una fecha del Menú ----------
+  // t = { day } (plantilla) | { dateStr } (menú)
+  const idsOf = (t, slot) => t.dateStr ? ctx.getDishes(t.dateStr, slot).map(d => d.recipeId || null) : (dayData(t.day)?.slots?.[slot] || []);
+  async function setDaySlot(day, slot, mutate) {
+    const days = JSON.parse(JSON.stringify(plan.days));
+    const d = days.find(x => x.day === day);
+    d.slots[slot] = d.slots[slot] || [];
+    mutate(d.slots[slot]);
+    await savePlan({ days });
+  }
+  async function putDish(t, slot, idx, id) {
+    if (t.dateStr) {
+      const dishes = ctx.getDishes(t.dateStr, slot).slice();
+      const dish = { recipeId: id, recipeName: recipeById(id)?.name || "" };
+      if (idx != null) dishes[idx] = dish; else dishes.push(dish);
+      return ctx.saveDishes(t.dateStr, slot, dishes);
     }
-    const chips = plan.days.map(d => `<button class="plan-chip ${d.day === planDay ? "active" : ""}" data-day="${d.day}">Día ${d.day}</button>`).join("");
-    const day = dayData(planDay) || { slots: {} };
+    return setDaySlot(t.day, slot, arr => { if (idx != null) arr[idx] = id; else arr.push(id); });
+  }
+  async function dropDish(t, slot, idx) {
+    if (t.dateStr) return ctx.saveDishes(t.dateStr, slot, ctx.getDishes(t.dateStr, slot).filter((_, i) => i !== idx));
+    return setDaySlot(t.day, slot, arr => arr.splice(idx, 1));
+  }
+
+  // ---------- Plan base (Día 1…7): consulta y ajuste de la plantilla ----------
+  function openBase(day = 1) {
+    if (!plan || !(plan.days || []).length) { openImportSheet(); return; }
+    const chips = plan.days.map(d => `<button class="plan-chip ${d.day === day ? "active" : ""}" data-day="${d.day}">Día ${d.day}</button>`).join("");
+    const data = dayData(day) || { slots: {} };
     const cards = PLAN_SLOTS.map(s => {
-      const ids = day.slots?.[s.id];
+      const ids = data.slots?.[s.id];
       if (ids === undefined && !["desayuno", "comida", "cena"].includes(s.id)) return "";
       const rows = (ids || []).map((id, idx) => {
         const r = recipeById(id);
-        const name = r ? r.name : "Plato eliminado";
-        const simple = isSimple(r);
-        const ing = simple ? r.ingredients[0] : null;
         return `
           <button class="plan-dish" data-slot="${s.id}" data-idx="${idx}">
             <span class="plan-thumb">${PLATE_ICON}</span>
-            <span class="plan-dish-name">${escapeHtml(name)}${simple && ing.measure ? `<small>${escapeHtml(ing.measure)}</small>` : ""}</span>
-            ${simple ? `<span class="plan-dish-g">${fmtNum(ing.grams)} g</span>` : ""}
+            <span class="plan-dish-name">${escapeHtml(r ? r.name : "Plato eliminado")}${r?.minutes ? `<small>${fmtNum(r.minutes)} min</small>` : ""}</span>
             <span class="plan-chev">›</span>
           </button>`;
       }).join("");
@@ -139,23 +146,19 @@ export function initPlan(ctx) {
           <button class="plan-add" data-slot="${s.id}">+ Añadir plato</button>
         </div>`;
     }).join("");
-    body.innerHTML = `
-      <div class="plan-top">
-        <div><h2>Plan semanal</h2><div class="plan-sub">${escapeHtml(plan.source || "")}</div></div>
-        <div class="plan-actions">
-          <button class="plan-pill" id="plan-apply">📅 Al calendario</button>
-          <button class="plan-pill" id="plan-shop">🛒 Compra</button>
-        </div>
-      </div>
-      <div class="plan-chips">${chips}</div>
-      ${cards}
-      <div class="plan-foot"><button class="mini-link" id="plan-reimport">Volver a cargar el plan (fichero)</button></div>`;
-    $$(".plan-chip").forEach(b => b.addEventListener("click", () => { planDay = Number(b.dataset.day); render(); }));
-    $$(".plan-dish").forEach(b => b.addEventListener("click", () => openDishSheet(b.dataset.slot, Number(b.dataset.idx))));
-    $$(".plan-add").forEach(b => b.addEventListener("click", () => showSwap(b.dataset.slot, null)));
-    $("#plan-apply").addEventListener("click", () => openApplySheet());
-    $("#plan-shop").addEventListener("click", () => openShopSheet());
-    $("#plan-reimport").addEventListener("click", () => openImportSheet());
+    openScreen({
+      title: "Plan base",
+      body: `<div class="plan-note">Es la plantilla de 7 días. Desde Menú → ⋯ → «Aplicar plan a esta semana» se copia a la semana que elijas; los cambios que hagas aquí solo afectan a futuras aplicaciones.</div>
+        <div class="plan-chips">${chips}</div>${cards}`,
+      onBack: closeSheet
+    });
+    const again = () => openBase(day);
+    $$("#ovPS .plan-chip").forEach(b => b.addEventListener("click", () => openBase(Number(b.dataset.day))));
+    $$("#ovPS .plan-dish").forEach(b => b.addEventListener("click", () => {
+      const slot = b.dataset.slot, idx = Number(b.dataset.idx);
+      showDish({ id: idsOf({ day }, slot)[idx], slot, idx, mode: "plan", t: { day }, ret: again });
+    }));
+    $$("#ovPS .plan-add").forEach(b => b.addEventListener("click", () => showSwap({ day }, b.dataset.slot, null, {}, again)));
   }
 
   // ---------- Pantallas a pantalla completa (estilo DietoPro) ----------
@@ -186,7 +189,7 @@ export function initPlan(ctx) {
   }
 
   // mode "plan": plato del día (valoración + menú); mode "preview": alternativa antes de confirmar el cambio
-  function showDish({ id, slot, idx, mode, tab = "ing", from }) {
+  function showDish({ id, slot, idx, mode, tab = "ing", from, t, ret, locked }) {
     const r = recipeById(id);
     if (!r) return closeSheet();
     const products = ctx.getProducts();
@@ -228,29 +231,29 @@ export function initPlan(ctx) {
       </div>
       ${mode === "plan" ? `
       <div class="plan-rate"><b>Valora este plato</b><span id="pd-stars">${[1, 2, 3, 4, 5].map(n => `<button class="plan-star" data-n="${n}" aria-label="${n} estrellas">${n <= rating ? "★" : "☆"}</button>`).join("")}</span></div>` : ""}`;
-    const footer = `<button class="plan-cta" id="pd-swap">${ICON_SWAP}Intercambiar plato</button>`;
+    const footer = locked ? "" : `<button class="plan-cta" id="pd-swap">${ICON_SWAP}Intercambiar plato</button>`;
     const slotLabel = slot ? (PLAN_SLOTS.find(s => s.id === slot)?.label || "Plato") : "Plato";
-    const again = extra => showDish({ id, slot, idx, mode, tab: curTab, from, ...extra });
+    const again = extra => showDish({ id, slot, idx, mode, tab: curTab, from, t, ret, locked, ...extra });
     openScreen({
       title: mode === "plan" ? slotLabel : "Cambiar plato",
       body, footer,
       menu: true,
-      onBack: mode === "plan" ? closeSheet : () => showSwap(slot, idx, from)
+      onBack: mode === "plan" ? (ret || closeSheet) : () => showSwap(t, slot, idx, from, ret)
     });
-    $$(".plan-tabs button").forEach(b => b.addEventListener("click", () => again({ tab: b.dataset.tab })));
-    $$(".plan-star").forEach(b => b.addEventListener("click", async () => {
+    $$("#ovPS .plan-tabs button").forEach(b => b.addEventListener("click", () => again({ tab: b.dataset.tab })));
+    $$("#ovPS .plan-star").forEach(b => b.addEventListener("click", async () => {
       const n = Number(b.dataset.n);
       await setDoc(doc(db, "recipes", id), { rating: n === rating ? 0 : n }, { merge: true });
       again({});
     }));
     if (mode === "plan") {
-      $("#pd-swap").addEventListener("click", () => showSwap(slot, idx));
+      $("#pd-swap")?.addEventListener("click", () => showSwap(t, slot, idx, {}, ret));
     } else {
       $("#pd-swap").addEventListener("click", async e => {
         e.currentTarget.disabled = true;
         await materialize([id]);
-        setSlot(slot, arr => { if (idx != null) arr[idx] = id; else arr.push(id); });
-        closeSheet();
+        await putDish(t, slot, idx, id);
+        ret ? ret() : closeSheet();
       });
     }
     $("#ps-menu").addEventListener("click", e => {
@@ -259,11 +262,11 @@ export function initPlan(ctx) {
       $("#ovPS").insertAdjacentHTML("beforeend", `
         <div class="plan-pop" id="ps-pop">
           <button id="pd-edit">✏️ Editar plato e ingredientes</button>
-          ${mode === "plan" ? `<button id="pd-shop">🛒 Añadir a la compra</button><button id="pd-del" class="danger">🗑 Quitar del plan</button>` : ""}
+          ${mode === "plan" ? `<button id="pd-shop">🛒 Añadir a la compra</button>${locked ? "" : `<button id="pd-del" class="danger">🗑 Quitar ${t.dateStr ? "de este día" : "del plan"}</button>`}` : ""}
         </div>`);
-      $("#pd-edit").addEventListener("click", () => showEdit({ id, slot, idx, mode, from }));
+      $("#pd-edit").addEventListener("click", () => showEdit({ id, slot, idx, mode, from, t, ret, locked }));
       $("#pd-shop")?.addEventListener("click", () => openShopSheet([id]));
-      $("#pd-del")?.addEventListener("click", () => { removeFromPlan(slot, idx); closeSheet(); });
+      $("#pd-del")?.addEventListener("click", async () => { await dropDish(t, slot, idx); ret ? ret() : closeSheet(); });
     });
     $("#ovPS").addEventListener("click", e => { if (!e.target.closest("#ps-pop, #ps-menu")) $("#ps-pop")?.remove(); });
   }
@@ -357,46 +360,37 @@ export function initPlan(ctx) {
     paint();
   }
 
-  const openDishSheet = (slot, idx) => showDish({ id: dayData(planDay)?.slots?.[slot]?.[idx], slot, idx, mode: "plan" });
-
-  function setSlot(slot, mutate) {
-    const days = JSON.parse(JSON.stringify(plan.days));
-    const d = days.find(x => x.day === planDay);
-    d.slots[slot] = d.slots[slot] || [];
-    mutate(d.slots[slot]);
-    return savePlan({ days });
-  }
-  const removeFromPlan = (slot, idx) => setSlot(slot, arr => arr.splice(idx, 1));
-
   // ---------- Cambiar / añadir plato ----------
-  function showSwap(slot, idx, state = {}) {
+  function showSwap(t, slot, idx, state = {}, ret) {
     let q = state.q || "";
     const slotLabel = PLAN_SLOTS.find(s => s.id === slot).label;
-    const cur = idx != null ? dayData(planDay)?.slots?.[slot]?.[idx] : null;
+    const cur = idx != null ? idsOf(t, slot)[idx] : null;
     const curR = cur ? recipeById(cur) : null;
     const base = baseOf(curR);
     const altIds = base ? [base.id, ...(base.alternatives || []).filter(x => x !== base.id)] : [];
     const hasAlts = altIds.length > 1;
-    const listFor = () => {
+    const byName = (a, b) => a.name.localeCompare(b.name, "es");
+    const sectionsFor = () => {
       const all = ctx.getRecipes();
       const match = r => norm(r.name).includes(norm(q));
-      let list;
-      if (q) list = all.filter(match).sort((a, b) => a.name.localeCompare(b.name, "es"));
-      else if (hasAlts) list = altIds.map(recipeById).filter(Boolean);
+      let sections;
+      if (q) sections = [{ h: "", list: all.filter(match).sort(byName) }];
+      else if (hasAlts) sections = [{ h: "", list: altIds.map(recipeById).filter(Boolean) }];
       else {
-        const same = all.filter(r => (r.slots || []).includes(slot) && !r.altFor);
-        list = (same.length ? same : all).slice().sort((a, b) => a.name.localeCompare(b.name, "es"));
+        const mine = all.filter(r => r.source !== "dieta").sort(byName);
+        const same = all.filter(r => r.source === "dieta" && (r.slots || []).includes(slot) && !r.altFor).sort(byName);
+        sections = [{ h: "Mis recetas", list: mine }, { h: `Platos del plan · ${slotLabel.toLowerCase()}`, list: same.length ? same : all.filter(r => r.source === "dieta" && !r.altFor).sort(byName) }];
       }
-      return list.filter(r => r.id !== cur);
+      return sections.map(x => ({ ...x, list: x.list.filter(r => r.id !== cur) })).filter(x => x.list.length);
     };
     const rows = () => {
-      const list = listFor();
-      return list.map(r => `
+      const html = sectionsFor().map(sec => (sec.h ? `<div class="plan-sec-h">${escapeHtml(sec.h)}</div>` : "") + sec.list.map(r => `
         <button class="plan-opt" data-id="${r.id}">
           <span class="plan-thumb">${PLATE_ICON}</span>
           <span class="plan-dish-name">${escapeHtml(r.name)}<small>${[r.minutes ? r.minutes + " min" : "", ((r.ingredients || []).length || (r.pending || []).length) ? "" : "sin receta cargada"].filter(Boolean).join(" · ")}</small></span>
           <span class="plan-chev">›</span>
-        </button>`).join("") || `<div class="plan-none">Sin coincidencias.</div>`;
+        </button>`).join("")).join("");
+      return html || `<div class="plan-none">Sin coincidencias.</div>`;
     };
     const note = hasAlts && !q
       ? `Alternativas que propone tu nutricionista para este plato (${altIds.length - 1}). El resto de platos los encuentras con el buscador.`
@@ -404,16 +398,18 @@ export function initPlan(ctx) {
     openScreen({
       title: idx != null ? "Cambiar plato" : "Añadir plato",
       body: `
-        <h3 class="plan-h2">Selecciona el nuevo plato</h3>
+        <h3 class="plan-h2">${idx != null ? "Selecciona el nuevo plato" : "Elige un plato"}</h3>
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar platos" value="${escapeHtml(q)}" autocomplete="off">
+        ${t.dateStr && idx == null ? `<div class="plan-pills"><button class="plan-pill" data-more="new">✨ Receta nueva</button><button class="plan-pill" data-more="free">✏️ Apunte rápido</button><button class="plan-pill" data-more="suggest">💡 Qué puedo cocinar</button><button class="plan-pill" data-more="inspiration">💭 Inspiración</button></div>` : ""}
         <div class="plan-note" id="sw-note">${note}</div>
         <div class="plan-list" id="sw-list">${rows()}</div>`,
-      onBack: idx != null ? () => showDish({ id: cur, slot, idx, mode: "plan" }) : closeSheet
+      onBack: idx != null ? () => showDish({ id: cur, slot, idx, mode: "plan", t, ret }) : (ret || closeSheet)
     });
     const bind = () => $$("#sw-list .plan-opt").forEach(b => b.addEventListener("click", () => {
       const scroll = $("#ps-scroll")?.scrollTop || 0;
-      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { q, scroll } });
+      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { q, scroll }, t, ret });
     }));
+    $$("[data-more]").forEach(b => b.addEventListener("click", () => { closeSheet(); ctx.addFlow(b.dataset.more, t.dateStr, slot); }));
     $("#sw-q").addEventListener("input", e => {
       q = e.target.value;
       $("#sw-list").innerHTML = rows();
@@ -424,37 +420,44 @@ export function initPlan(ctx) {
     if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
   }
 
-  // ---------- Aplicar al calendario ----------
-  function openApplySheet() {
-    const today = new Date(); const pad = n => String(n).padStart(2, "0");
-    let start = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+  // ---------- Aplicar el plan base a una semana del Menú ----------
+  // dates: 7 fechas YYYY-MM-DD de lunes a domingo; weekLabel: "esta semana", "la próxima semana"…
+  function openApply(dates, weekLabel) {
+    if (!plan || !(plan.days || []).length) { openImportSheet(); return; }
+    const NAMES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+    const startDow = Number.isInteger(plan.startDow) ? plan.startDow : 0;
     $("#modalRoot").innerHTML = `
       <div class="overlay" id="ovAP"><div class="sheet plan-sheet">
-        <h3 class="plan-title">Aplicar al calendario</h3>
-        <div class="field"><label>Fecha del Día 1</label><input type="date" id="ap-start" value="${start}"></div>
-        <p class="plan-soft">Rellena el Menú con los 7 días a partir de esa fecha. Lo ya cocinado no se toca; el resto de esas franjas se sobrescribe.</p>
+        <h3 class="plan-title">Aplicar el plan a ${escapeHtml(weekLabel)}</h3>
+        <div class="field"><label>El Día 1 del plan es el…</label>
+          <select id="ap-dow">${NAMES.map((n, i) => `<option value="${i}" ${i === startDow ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+        <label class="plan-check"><input type="checkbox" id="ap-fill" checked> Solo rellenar huecos (no pisar lo que ya has cambiado)</label>
+        <p class="plan-soft">Las comidas ya guardadas nunca se tocan.</p>
         <div class="sheet-actions"><button class="btn btn-secondary" id="ap-cancel">Cancelar</button><button class="btn btn-primary" id="ap-ok">Aplicar</button></div>
       </div></div>`;
     $("#ovAP").addEventListener("click", e => { if (e.target.id === "ovAP") closeSheet(); });
     $("#ap-cancel").addEventListener("click", closeSheet);
-    $("#ap-ok").addEventListener("click", async () => {
-      start = $("#ap-start").value;
-      if (!start) return;
-      for (const d of plan.days) {
-        const date = new Date(start + "T00:00:00"); date.setDate(date.getDate() + d.day - 1);
-        const dateStr = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-        for (const [slot, ids] of Object.entries(d.slots)) {
-          if (!ids.length || ctx.getSlotData(dateStr, slot).cooked) continue;
-          const dishes = ids.map(id => ({ recipeId: id, recipeName: recipeById(id)?.name || "" }));
-          await ctx.setMealSlot(dateStr, slot, { dishes, cooked: null });
+    $("#ap-ok").addEventListener("click", async e => {
+      const btn = e.currentTarget; btn.disabled = true; btn.textContent = "Aplicando…";
+      const dow = Number($("#ap-dow").value), fillOnly = $("#ap-fill").checked;
+      const writes = [];
+      if (dow !== startDow) writes.push(savePlan({ startDow: dow }));
+      for (let i = 0; i < 7; i++) {
+        const d = dayData(((i - dow + 7) % 7) + 1);
+        if (!d) continue;
+        for (const [slot, ids] of Object.entries(d.slots || {})) {
+          if (!ids.length || ctx.getSlotData(dates[i], slot).cooked) continue;
+          if (fillOnly && ctx.getDishes(dates[i], slot).length) continue;
+          writes.push(ctx.saveDishes(dates[i], slot, ids.map(id => ({ recipeId: id, recipeName: recipeById(id)?.name || "" }))));
         }
       }
+      await Promise.all(writes);
       closeSheet();
     });
   }
 
   // ---------- Compra del plan ----------
-  async function openShopSheet(onlyIds) {
+  async function openShopSheet(onlyIds, title = "Compra del plan") {
     let persons = 1;
     let days = new Set(plan.days.map(d => d.day));
     let sel = null;
@@ -472,7 +475,7 @@ export function initPlan(ctx) {
       if (!sel) sel = new Set(rows.filter(r => r.short > 0).map(r => r.p.id));
       $("#modalRoot").innerHTML = `
         <div class="overlay" id="ovSH"><div class="sheet plan-sheet">
-          <h3 class="plan-title">Compra del plan</h3>
+          <h3 class="plan-title">${escapeHtml(title)}</h3>
           ${onlyIds ? "" : `<div class="plan-chips small">${plan.days.map(d => `<button class="plan-chip ${days.has(d.day) ? "active" : ""}" data-d="${d.day}">Día ${d.day}</button>`).join("")}</div>`}
           <div class="field-row"><div class="field"><label>Personas</label><input type="number" id="sh-p" min="1" step="1" value="${persons}"></div></div>
           ${rows.map(r => `
@@ -487,8 +490,8 @@ export function initPlan(ctx) {
       $("#ovSH").addEventListener("click", e => { if (e.target.id === "ovSH") closeSheet(); });
       $("#sh-cancel").addEventListener("click", closeSheet);
       $("#sh-p").addEventListener("change", e => { persons = Math.max(1, Number(e.target.value) || 1); sel = null; draw(); });
-      $$(".plan-chips.small .plan-chip").forEach(b => b.addEventListener("click", () => { const n = Number(b.dataset.d); days.has(n) ? days.delete(n) : days.add(n); sel = null; draw(); }));
-      $$(".plan-shop-row input").forEach(c => c.addEventListener("change", () => { c.checked ? sel.add(c.dataset.pid) : sel.delete(c.dataset.pid); }));
+      $$("#ovSH .plan-chips.small .plan-chip").forEach(b => b.addEventListener("click", () => { const n = Number(b.dataset.d); days.has(n) ? days.delete(n) : days.add(n); sel = null; draw(); }));
+      $$("#ovSH .plan-shop-row input").forEach(c => c.addEventListener("change", () => { c.checked ? sel.add(c.dataset.pid) : sel.delete(c.dataset.pid); }));
       $("#sh-ok").addEventListener("click", async () => {
         const qty = {};
         for (const r of rows) {
@@ -667,10 +670,16 @@ export function initPlan(ctx) {
       if (overwrite || !plan) await setDoc(planRef, { version: data.version || 1, source: data.source || "", times: data.times || {}, days: data.days });
       const nDays = (data.days || []).length;
       closeSheet();
-      setTimeout(() => openConfirm("Plan cargado", `Listo: ${data.dishes.length} platos y ${nDays} días. Ya los ves en la pestaña Plan; en Menú aparecerán cuando pulses "Al calendario".${unconverted ? ` Además, ${unconverted} ingredientes están en un producto medido en unidades sin equivalencia en gramos: quedan como "no medido".` : ""}`, "Entendido", closeSheet), 200);
+      setTimeout(() => openConfirm("Plan cargado", `Listo: ${data.dishes.length} platos y ${nDays} días. Para verlos en el Menú: ⋯ → «Aplicar plan a esta semana».${unconverted ? ` Además, ${unconverted} ingredientes están en un producto medido en unidades sin equivalencia en gramos: quedan como "no medido".` : ""}`, "Entendido", closeSheet), 200);
     };
     draw();
   }
 
-  return { render };
+  return {
+    openBase, openApply, openImport: openImportSheet, openShop: openShopSheet, materialize,
+    openDish: (dateStr, slot, idx, locked) => showDish({ id: ctx.getDishes(dateStr, slot)[idx]?.recipeId, slot, idx, mode: "plan", t: { dateStr }, locked }),
+    openAdd: (dateStr, slot) => showSwap({ dateStr }, slot, null, {}),
+    timeOf: slot => plan?.times?.[slot] || "",
+    hasPlan: () => !!(plan && (plan.days || []).length)
+  };
 }

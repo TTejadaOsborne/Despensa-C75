@@ -491,3 +491,47 @@ Notas: el plan no incluye peso ni objetivos, solo platos, ingredientes y recetas
 4. En la lista de ingredientes aparecen **primero los que no encuentra en tu inventario** ("Crear producto"). Revísalos: si ya tienes ese producto con otro nombre, elígelo en el desplegable. Aceite, sal, especias y similares van marcados "No medir" por defecto (si quieres que el aceite cuente en la compra, cámbialo ahí).
 
 **Contenido del fichero v2:** 137 platos; los 24 del plan de la semana más 79 alternativas de la comida del día 1 (con ingredientes, pasos y tiempo) y 35 alternativas del desayuno (solo nombre). Las demás comidas (media mañana, merienda, cena, resto de días) aún no tienen lista de alternativas cargada.
+
+
+### Elegir qué ingredientes se crean en el Inventario (v2.1)
+
+Al cargar el plan, cada ingrediente que no encuentra en tu inventario tiene tres opciones:
+- **➕ Crear producto**: se añade ya al Inventario con stock 0.
+- **⏳ Crear al usarlo**: no se crea nada ahora. La receta lo guarda como "pendiente" y el producto se crea solo cuando eliges ese plato con "Intercambiar plato", lo mandas a la compra o lo editas.
+- **🚫 No medir**: aparece en la receta pero nunca cuenta en la compra.
+
+Por defecto se crean ya solo los ingredientes de los platos de los 7 días del plan; los de las alternativas quedan en "Crear al usarlo". Con los botones de arriba puedes cambiarlo de golpe (**Solo los del plan semanal**, **Crear todos**, **Ninguno ahora**) y luego ajustar uno a uno.
+
+Antes, con el plan completo se creaban unos 90 productos. Ahora salen unos 50 y el resto aparece al usar cada alternativa. Si ya existe un producto tuyo con ese nombre, se enlaza en vez de duplicarse.
+
+
+### Editar un plato e incluir ingredientes después (v2.2)
+
+En la ficha de cualquier plato (también en la vista previa de una alternativa), menú ☰ → **Editar plato e ingredientes**. Ahí puedes:
+- Cambiar nombre, tiempo y pasos de preparación (un paso por línea).
+- Cambiar los gramos de cada ingrediente, quitarlo con ×, o **añadir uno nuevo** con "+ Añadir ingrediente" (si el nombre coincide con un producto tuyo, se enlaza solo).
+- Elegir para cada ingrediente: un producto de tu inventario, **⏳ Sin producto aún** (queda en la receta y el producto se crea cuando uses el plato o lo mandes a la compra) o **🚫 No medir** (aparece, pero no cuenta en la compra).
+
+Así, un ingrediente que no importaste lo puedes incluir más adelante en cualquier plato sin volver a cargar el plan.
+
+
+---
+
+## v3: Menú y Plan unificados (una sola pestaña)
+
+**Qué cambia**
+- Desaparecen las pestañas **Plan** e **Historial**. La barra queda en **Inventario · Menú · Compra**.
+- **Menú** muestra una semana (Lun…Dom, sin fechas). Flechas ‹ › para cambiar de semana; tocando el título ("Esta semana") se abre el calendario, donde al tocar un día se marca y se abre su semana entera. Sirve para ver semanas pasadas y preparar futuras.
+- Cada comida es una tarjeta con el formato del Plan. Al tocar un plato se abre su ficha (ingredientes, preparación, valoración, **Intercambiar plato**). Intercambiar cambia **solo ese día**; el plan base no se toca.
+- **✓ Hecho** en cada comida la deja registrada (es el historial de lo que habéis comido: se ve navegando por semanas). Pregunta si quieres descontar del inventario (solo propone lo que tiene existencias) o solo marcarla como hecha. "Marcar el día como hecho" marca todas de una vez sin descontar. **↩ Deshacer** la devuelve a pendiente y repone lo descontado.
+- **⋯** (arriba a la derecha): Aplicar el plan a la semana que estás viendo (eliges qué día de la semana es el Día 1 y si solo se rellenan huecos), Resumen de la semana, Ver plan base (Día 1–7) y Cargar o actualizar el plan (fichero JSON).
+- **Compra**: pestañas **Lista | Historial** (el historial de compras vive ahora aquí) y botón **🍽️ Del menú**, que suma lo que falta para los platos pendientes de lo que queda de semana o de la próxima.
+- Quitado el importador de menú en PDF (el plan ya se carga desde el JSON) y el título "DietoPro 27-11-2026".
+- Aspecto: toda la app usa los colores y las tarjetas del Plan.
+
+**Cómo actualizar**
+1. Sube a GitHub, reemplazando: `index.html`, `app.js`, `plan.js`, `style.css`, `manifest.json`, `service-worker.js` (cache v5) (y `data.js` y `pdf-import.js` si no están ya).
+2. Cierra y abre la app dos veces (o Ctrl+Shift+R en el ordenador).
+3. El plan ya cargado en Firestore se conserva. Para llenar una semana: Menú → ⋯ → "Aplicar el plan a esta semana".
+
+Nota: las secciones anteriores de esta guía que hablan de la pestaña Plan, de Historial o del importador de PDF describen versiones antiguas.
