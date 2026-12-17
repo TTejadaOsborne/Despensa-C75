@@ -1,6 +1,6 @@
 // Sección "Plan": plan semanal del nutricionista (Día 1…7) con platos, recetas e ingredientes.
 // Los datos NO viajan en el código: se cargan desde un fichero JSON a Firestore (recipes + state/plan).
-import { db, doc, setDoc, onSnapshot } from "./firebase-config.js";
+import { db, doc, setDoc, deleteDoc, onSnapshot } from "./firebase-config.js";
 import { ZONES } from "./data.js";
 import { matchIngredientToProduct, isIgnoredIngredient, DEFAULT_IGNORED } from "./pdf-import.js";
 
@@ -24,6 +24,43 @@ const ICON_PERSON = svg(`<circle cx="12" cy="8" r="3.6"/><path d="M5 20c0-3.6 3.
 const ICON_CLOCK = svg(`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`);
 const ICON_SWAP = svg(`<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>`, 22);
 
+// Miniatura del plato: la guarda la propia receta (campo thumb, ~5 KB). La imagen grande vive en la colección images/{id}.
+export const thumbHtml = r => r && r.thumb
+  ? `<span class="plan-thumb has-img"><img src="${r.thumb}" alt="" loading="lazy"></span>`
+  : `<span class="plan-thumb">${PLATE_ICON}</span>`;
+
+async function loadBitmap(file) {
+  if (window.createImageBitmap) { try { return await createImageBitmap(file); } catch (e) {} }
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => { URL.revokeObjectURL(url); res(im); };
+    im.onerror = () => rej(new Error("No se pudo leer la imagen (¿formato no compatible, p. ej. HEIC?)."));
+    im.src = url;
+  });
+}
+// Reduce la imagen para guardarla en Firestore (sin Storage): grande ≤ ~380 KB y miniatura cuadrada de 128 px.
+async function processImage(file) {
+  if (!file || !/^image\//.test(file.type)) throw new Error("El fichero no es una imagen.");
+  const bmp = await loadBitmap(file);
+  const W = bmp.naturalWidth || bmp.width, H = bmp.naturalHeight || bmp.height;
+  const draw = (w, h, sx, sy, sw, sh) => {
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h);
+    x.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, h); return c;
+  };
+  let side = 960, q = 0.82, full = "";
+  for (let i = 0; i < 6; i++) {
+    const k = Math.min(1, side / Math.max(W, H));
+    full = draw(Math.round(W * k), Math.round(H * k), 0, 0, W, H).toDataURL("image/jpeg", q);
+    if (full.length < 380000) break;
+    side = Math.round(side * 0.8); q = Math.max(0.55, q - 0.07);
+  }
+  if (full.length > 900000) throw new Error("La imagen es demasiado grande para guardarla.");
+  const m = Math.min(W, H);
+  const thumb = draw(128, 128, (W - m) / 2, (H - m) / 2, m, m).toDataURL("image/jpeg", 0.72);
+  return { full, thumb };
+}
+
 export function initPlan(ctx) {
   const { $, $$, escapeHtml, fmtNum, unitOf, openConfirm, closeSheet } = ctx;
   let plan = null;
@@ -33,6 +70,30 @@ export function initPlan(ctx) {
   const recipeById = id => ctx.getRecipes().find(r => r.id === id);
   const productById = id => ctx.getProducts().find(p => p.id === id);
   const savePlan = patch => setDoc(planRef, patch, { merge: true });
+
+  // ---------- Imágenes de los platos ----------
+  const imgCache = new Map();
+  function loadFull(id, cb) {
+    if (imgCache.has(id)) return cb(imgCache.get(id));
+    let un = null, finished = false;
+    un = onSnapshot(doc(db, "images", id), snap => {
+      finished = true;
+      if (snap.exists() && snap.data().data) { imgCache.set(id, snap.data().data); cb(snap.data().data); }
+      if (un) un();
+    });
+    if (finished) un();
+  }
+  async function saveImage(id, file) {
+    const { full, thumb } = await processImage(file);
+    await setDoc(doc(db, "images", id), { data: full, updatedAt: Date.now() });
+    await setDoc(doc(db, "recipes", id), { thumb, hasImage: true }, { merge: true });
+    imgCache.set(id, full);
+  }
+  async function removeImage(id) {
+    await deleteDoc(doc(db, "images", id));
+    await setDoc(doc(db, "recipes", id), { thumb: "", hasImage: false }, { merge: true });
+    imgCache.delete(id);
+  }
   const norm = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const isSimple = r => r && (r.ingredients || []).length === 1 && norm(r.ingredients[0].name) === norm(r.name) && !(r.notes || "").trim();
   const dayData = n => (plan?.days || []).find(d => d.day === n);
@@ -134,7 +195,7 @@ export function initPlan(ctx) {
         const r = recipeById(id);
         return `
           <button class="plan-dish" data-slot="${s.id}" data-idx="${idx}">
-            <span class="plan-thumb">${PLATE_ICON}</span>
+            ${thumbHtml(r)}
             <span class="plan-dish-name">${escapeHtml(r ? r.name : "Plato eliminado")}${r?.minutes ? `<small>${fmtNum(r.minutes)} min</small>` : ""}</span>
             <span class="plan-chev">›</span>
           </button>`;
@@ -219,7 +280,10 @@ export function initPlan(ctx) {
     }
     const rating = Number(r.rating) || 0;
     const body = `
-      ${r.photo ? `<div class="plan-hero" style="background-image:url('${escapeHtml(r.photo)}')"></div>` : ""}
+      ${r.thumb
+        ? `<div class="plan-hero2"><img id="pd-img" data-id="${id}" src="${imgCache.get(id) || r.thumb}" alt=""><button class="plan-hero-btn" id="pd-photo">📷 Cambiar</button></div>`
+        : (r.photo ? `<div class="plan-hero" style="background-image:url('${escapeHtml(r.photo)}')"></div>` : "") + `<button class="plan-hero2 empty" id="pd-photo"><span>📷</span><b>Añadir imagen del plato</b></button>`}
+      <input type="file" id="pd-file" accept="image/*" hidden>
       <div class="plan-card2">
         <h2 class="plan-h">${escapeHtml(r.name)}</h2>
         <div class="plan-chips2">
@@ -241,6 +305,15 @@ export function initPlan(ctx) {
       onBack: mode === "plan" ? (ret || closeSheet) : () => showSwap(t, slot, idx, from, ret)
     });
     $$("#ovPS .plan-tabs button").forEach(b => b.addEventListener("click", () => again({ tab: b.dataset.tab })));
+    $("#pd-photo").addEventListener("click", () => $("#pd-file").click());
+    $("#pd-file").addEventListener("change", async e => {
+      const file = e.target.files[0]; if (!file) return;
+      const btn = $("#pd-photo"); btn.disabled = true; btn.textContent = "Subiendo…";
+      try { await saveImage(id, file); }
+      catch (err) { ctx.openConfirm("No se pudo guardar la imagen", err.message || "Error desconocido.", "Entendido", () => again({})); return; }
+      again({});
+    });
+    if (r.thumb && !imgCache.has(id)) loadFull(id, url => { const im = $("#pd-img"); if (im && im.dataset.id === id) im.src = url; });
     $$("#ovPS .plan-star").forEach(b => b.addEventListener("click", async () => {
       const n = Number(b.dataset.n);
       await setDoc(doc(db, "recipes", id), { rating: n === rating ? 0 : n }, { merge: true });
@@ -262,10 +335,12 @@ export function initPlan(ctx) {
       $("#ovPS").insertAdjacentHTML("beforeend", `
         <div class="plan-pop" id="ps-pop">
           <button id="pd-edit">✏️ Editar plato e ingredientes</button>
+          ${r.thumb ? `<button id="pd-rmimg">🖼 Quitar imagen</button>` : ""}
           ${mode === "plan" ? `<button id="pd-shop">🛒 Añadir a la compra</button>${locked ? "" : `<button id="pd-del" class="danger">🗑 Quitar ${t.dateStr ? "de este día" : "del plan"}</button>`}` : ""}
         </div>`);
       $("#pd-edit").addEventListener("click", () => showEdit({ id, slot, idx, mode, from, t, ret, locked }));
       $("#pd-shop")?.addEventListener("click", () => openShopSheet([id]));
+      $("#pd-rmimg")?.addEventListener("click", async () => { await removeImage(id); again({}); });
       $("#pd-del")?.addEventListener("click", async () => { await dropDish(t, slot, idx); ret ? ret() : closeSheet(); });
     });
     $("#ovPS").addEventListener("click", e => { if (!e.target.closest("#ps-pop, #ps-menu")) $("#ps-pop")?.remove(); });
@@ -386,7 +461,7 @@ export function initPlan(ctx) {
     const rows = () => {
       const html = sectionsFor().map(sec => (sec.h ? `<div class="plan-sec-h">${escapeHtml(sec.h)}</div>` : "") + sec.list.map(r => `
         <button class="plan-opt" data-id="${r.id}">
-          <span class="plan-thumb">${PLATE_ICON}</span>
+          ${thumbHtml(r)}
           <span class="plan-dish-name">${escapeHtml(r.name)}<small>${[r.minutes ? r.minutes + " min" : "", ((r.ingredients || []).length || (r.pending || []).length) ? "" : "sin receta cargada"].filter(Boolean).join(" · ")}</small></span>
           <span class="plan-chev">›</span>
         </button>`).join("")).join("");
@@ -453,6 +528,62 @@ export function initPlan(ctx) {
       }
       await Promise.all(writes);
       closeSheet();
+    });
+  }
+
+  // ---------- Cargar imágenes en bloque (por nombre de fichero) ----------
+  function openImageBulk() {
+    const rs = ctx.getRecipes();
+    const keyOf = x => norm(x).replace(/[^a-z0-9]+/g, " ").trim();
+    const find = base => {
+      const k = keyOf(base.replace(/\.[a-zA-Z0-9]+$/, "").replace(/\s*\(\d+\)$/, ""));
+      const exact = rs.filter(r => keyOf(r.name) === k || keyOf(r.id) === k);
+      if (exact.length === 1) return exact[0];
+      if (exact.length > 1) return null;
+      if (k.length >= 10) {
+        const part = rs.filter(r => { const n = keyOf(r.name); return n.startsWith(k) || k.startsWith(n); });
+        if (part.length === 1) return part[0];
+      }
+      return null;
+    };
+    let pairs = [];
+    $("#modalRoot").innerHTML = `
+      <div class="overlay" id="ovIB"><div class="sheet plan-sheet">
+        <h3 class="plan-title">Cargar imágenes de platos</h3>
+        <p class="plan-soft">Elige varias imágenes a la vez. Cada una se asigna al plato cuyo nombre coincide con el del fichero (p. ej. «Bacalao con arroz basmati y setas.png»). Si el plato ya tenía imagen, se reemplaza.</p>
+        <input type="file" id="ib-files" accept="image/*" multiple>
+        <div id="ib-res"></div>
+        <div class="sheet-actions"><button class="btn btn-secondary" id="ib-cancel">Cancelar</button><button class="btn btn-primary" id="ib-go" disabled>Subir</button></div>
+      </div></div>`;
+    $("#ovIB").addEventListener("click", e => { if (e.target.id === "ovIB") closeSheet(); });
+    $("#ib-cancel").addEventListener("click", closeSheet);
+    $("#ib-files").addEventListener("change", e => {
+      const seen = new Set(), unmatched = [], dups = [];
+      pairs = [];
+      [...e.target.files].forEach(f => {
+        const r = find(f.name);
+        if (!r) unmatched.push(f.name);
+        else if (seen.has(r.id)) dups.push(f.name);
+        else { seen.add(r.id); pairs.push({ file: f, r }); }
+      });
+      $("#ib-res").innerHTML = `
+        <div class="plan-note"><b>${pairs.length}</b> imagen(es) con su plato.</div>
+        ${unmatched.length ? `<div class="plan-note" style="background:#FFF4E5;color:#8A5A00;"><b>${unmatched.length} sin plato con ese nombre</b> (se ignoran): ${unmatched.slice(0, 12).map(escapeHtml).join(" · ")}${unmatched.length > 12 ? " …" : ""}</div>` : ""}
+        ${dups.length ? `<div class="plan-note" style="background:#FFF4E5;color:#8A5A00;">${dups.length} repetida(s) para el mismo plato (se usa la primera).</div>` : ""}`;
+      const go = $("#ib-go"); go.disabled = !pairs.length; go.textContent = pairs.length ? `Subir ${pairs.length}` : "Subir";
+    });
+    $("#ib-go").addEventListener("click", async e => {
+      const go = e.currentTarget; go.disabled = true; $("#ib-files").disabled = true;
+      let done = 0; const errs = []; const queue = pairs.slice();
+      const worker = async () => {
+        while (queue.length) {
+          const { file, r } = queue.shift();
+          try { await saveImage(r.id, file); } catch (err) { errs.push(`${r.name}: ${err.message}`); }
+          done++; go.textContent = `Subiendo ${done}/${pairs.length}…`;
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      ctx.openConfirm("Imágenes cargadas", `${pairs.length - errs.length} subida(s).${errs.length ? " Con error: " + errs.slice(0, 5).join(" · ") : ""}`, "Entendido", closeSheet);
     });
   }
 
@@ -664,7 +795,7 @@ export function initPlan(ctx) {
           byProduct[pid] = { productId: pid, name: i.name, amount: Math.round(amount * 1000) / 1000, unit: prod.unit, grams: i.grams, measure: i.measure ?? null, ...(i.units != null ? { units: i.units } : {}) };
           ingredients.push(byProduct[pid]);
         });
-        writes.push(() => setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, pending, notes: (d.steps || []).join("\n"), tip: d.tip || "", minutes: d.minutes ?? null, url: "", source: "dieta", slots: d.slots, alternatives: d.alternatives || (ex?.alternatives || []), altFor: d.altFor || null, rating: ex?.rating || 0 }));
+        writes.push(() => setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, pending, notes: (d.steps || []).join("\n"), tip: d.tip || "", minutes: d.minutes ?? null, url: "", source: "dieta", slots: d.slots, alternatives: d.alternatives || (ex?.alternatives || []), altFor: d.altFor || null, rating: ex?.rating || 0, thumb: ex?.thumb || "", hasImage: !!ex?.hasImage }));
       }
       await runAll(writes, "Guardando recetas");
       if (overwrite || !plan) await setDoc(planRef, { version: data.version || 1, source: data.source || "", times: data.times || {}, days: data.days });
@@ -676,7 +807,7 @@ export function initPlan(ctx) {
   }
 
   return {
-    openBase, openApply, openImport: openImportSheet, openShop: openShopSheet, materialize,
+    openBase, openApply, openImageBulk, openImport: openImportSheet, openShop: openShopSheet, materialize,
     openDish: (dateStr, slot, idx, locked) => showDish({ id: ctx.getDishes(dateStr, slot)[idx]?.recipeId, slot, idx, mode: "plan", t: { dateStr }, locked }),
     openAdd: (dateStr, slot) => showSwap({ dateStr }, slot, null, {}),
     timeOf: slot => plan?.times?.[slot] || "",

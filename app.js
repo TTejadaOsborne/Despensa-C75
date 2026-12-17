@@ -9,7 +9,7 @@ import {
 import {
   db, doc, setDoc, onSnapshot, updateDoc, logout
 } from "./firebase-config.js";
-import { initPlan, PLATE_ICON } from "./plan.js";
+import { initPlan, PLATE_ICON, thumbHtml } from "./plan.js";
 
 // ---------- Estado local (reflejo de Firestore, actualizado por listeners) ----------
 let products = [];
@@ -648,7 +648,7 @@ function renderMenu() {
       const act = r ? "open-dish" : (cooked ? "none" : "edit-free");
       return `
         <button class="plan-dish" data-act="${act}" data-slot="${slot.id}" data-idx="${idx}">
-          <span class="plan-thumb">${PLATE_ICON}</span>
+          ${r ? thumbHtml(r) : `<span class="plan-thumb">${PLATE_ICON}</span>`}
           <span class="plan-dish-name">${escapeHtml(dishName(d))}${r?.minutes ? `<small>${fmtNum(r.minutes)} min</small>` : ""}</span>
           <span class="plan-chev">›</span>
         </button>`;
@@ -725,6 +725,7 @@ function openMenuMore() {
       ${item("mm-apply", "📅", `Aplicar el plan a ${wk.lower}`, "Rellena de lunes a domingo con el plan base")}
       ${item("mm-week", "🗓️", "Resumen de la semana", "Todas las comidas de un vistazo")}
       ${item("mm-base", "🥗", "Ver plan base (Día 1–7)", "La plantilla original, para consultarla o ajustarla")}
+      ${item("mm-img", "🖼️", "Cargar imágenes de platos", "Varias a la vez, por el nombre del fichero")}
       ${item("mm-load", "📥", "Cargar o actualizar el plan", "Desde el fichero JSON de tu nutricionista")}
       <div class="sheet-actions" style="margin-top:4px;"><button class="btn btn-secondary btn-block" id="mm-close">Cerrar</button></div>
     </div></div>`;
@@ -733,6 +734,7 @@ function openMenuMore() {
   $("#mm-apply").addEventListener("click", () => planApi.openApply(weekDates(mon), wk.lower));
   $("#mm-week").addEventListener("click", openWeekView);
   $("#mm-base").addEventListener("click", () => planApi.openBase(1));
+  $("#mm-img").addEventListener("click", () => planApi.openImageBulk());
   $("#mm-load").addEventListener("click", () => planApi.openImport());
 }
 
