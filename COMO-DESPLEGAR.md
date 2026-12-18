@@ -581,3 +581,11 @@ Nota: las secciones anteriores de esta guía que hablan de la pestaña Plan, de 
 **Arreglo:** «Añadir a la compra» desde una receta propia fallaba si no había plan cargado.
 
 Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (caché `despensa-v9`). No se toca `firebase-config.js`, `index.html` ni `pdf-import.js`.
+
+## v3.5 — Cambiar plato: alternativas por comida y atajo «Mis recetas»
+
+- Las alternativas se buscan por **día y comida del plan** (el día 1 es el día de la semana elegido en «Aplicar el plan»), no solo por el plato actual. Si ya sustituiste el bacalao por una receta tuya, «Cambiar plato» sigue ofreciendo las 79 alternativas de esa comida + el plato original.
+- «Cambiar plato» muestra directamente las alternativas, con los atajos arriba: ✨ Receta nueva · ✏️ Apunte rápido · 📖 Mis recetas.
+- «Mis recetas» ya no se mezcla con las alternativas: el atajo abre un selector solo con tus recetas propias.
+- «Elegir otro plato del plan» (pie) lista otros platos del plan, sin recetas propias.
+- Caché `despensa-v10`.

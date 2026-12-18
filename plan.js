@@ -330,7 +330,7 @@ export function initPlan(ctx) {
       title: mode === "plan" ? slotLabel : "Cambiar plato",
       body, footer,
       menu: true,
-      onBack: mode === "plan" ? (ret || closeSheet) : () => (from?.view === "other" ? showOther(t, slot, idx, from, ret) : showSwap(t, slot, idx, from, ret))
+      onBack: mode === "plan" ? (ret || closeSheet) : () => (from?.view === "other" ? showOther(t, slot, idx, from, ret) : from?.view === "mine" ? showMine(t, slot, idx, from, ret) : showSwap(t, slot, idx, from, ret))
     });
     $$("#ovPS .plan-tabs button").forEach(b => b.addEventListener("click", () => again({ tab: b.dataset.tab })));
     $("#pd-photo").addEventListener("click", () => $("#pd-file").click());
@@ -526,9 +526,24 @@ export function initPlan(ctx) {
 
   // ---------- Cambiar / añadir plato ----------
   // Alternativas que propone el plan para un plato (el plato base y sus alternativas), sin el propio plato.
-  const altsOf = cur => {
+  // Día del plan que corresponde a una fecha del menú (mismo cálculo que «Aplicar el plan»: el día 1 es el día de la semana elegido al aplicarlo).
+  const planDayOf = dateStr => {
+    const [y, m, d] = String(dateStr || "").split("-").map(Number);
+    if (!y) return null;
+    const i = (new Date(y, m - 1, d).getDay() + 6) % 7; // 0 = lunes
+    const startDow = Number.isInteger(plan?.startDow) ? plan.startDow : 0;
+    return ((i - startDow + 7) % 7) + 1;
+  };
+  const altsOf = (cur, t, slot) => {
+    const ok = (x, i, a) => a.indexOf(x) === i && x !== cur && recipeById(x);
     const base = baseOf(cur ? recipeById(cur) : null);
-    return base ? [base.id, ...(base.alternatives || [])].filter((x, i, a) => a.indexOf(x) === i && x !== cur && recipeById(x)) : [];
+    if (base) return [base.id, ...(base.alternatives || [])].filter(ok);
+    // El plato actual no es un plato del plan con alternativas (p. ej. ya lo cambiaste por una receta tuya):
+    // las alternativas son las de esa comida de ese día del plan.
+    if (!t?.dateStr || !slot) return [];
+    const baseIds = dayData(planDayOf(t.dateStr))?.slots?.[slot] || [];
+    if (baseIds.includes(cur)) return []; // es un plato del plan sin alternativas propias (p. ej. la fruta)
+    return baseIds.filter(id => (recipeById(id)?.alternatives || []).length).flatMap(id => [id, ...recipeById(id).alternatives]).filter(ok); // solo platos con alternativas (no la fruta, etc.)
   };
   const optRows = list => list.map(r => `
     <button class="plan-opt" data-id="${r.id}">
@@ -540,7 +555,7 @@ export function initPlan(ctx) {
   // CAMBIAR PLATO: únicamente las alternativas que propone el plan para este plato.
   function showAlts(t, slot, idx, state = {}, ret) {
     const cur = idsOf(t, slot)[idx];
-    const ids = altsOf(cur);
+    const ids = altsOf(cur, t, slot);
     if (!ids.length) return showOther(t, slot, idx, { ...state, noAlts: true }, ret); // sin alternativas propuestas: directo a "otro plato"
     let q = state.q || "";
     const list = () => ids.map(recipeById).filter(r => r && (!q || norm(r.name).includes(norm(q))));
@@ -550,9 +565,10 @@ export function initPlan(ctx) {
       body: `
         <h3 class="plan-h2">Alternativas de tu nutricionista</h3>
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar entre las ${ids.length} alternativas" value="${escapeHtml(q)}" autocomplete="off">
-        <div class="plan-note">Solo las ${ids.length} alternativas que propone el plan para este plato. Para usar una receta tuya u otro plato, toca «Elegir otro plato».</div>
+        ${topPills(t)}
+        <div class="plan-note">Las ${ids.length} alternativas que propone el plan para esta ${(PLAN_SLOTS.find(s => s.id === slot)?.label || "comida").toLowerCase()}.</div>
         <div class="plan-list" id="sw-list">${rows()}</div>`,
-      footer: `<button class="plan-cta soft" id="sw-other">Elegir otro plato · mis recetas y más</button>`,
+      footer: `<button class="plan-cta soft" id="sw-other">Elegir otro plato del plan</button>`,
       onBack: () => showDish({ id: cur, slot, idx, mode: "plan", t, ret })
     });
     const bind = () => $$("#sw-list .plan-opt").forEach(b => b.addEventListener("click", () => {
@@ -560,7 +576,36 @@ export function initPlan(ctx) {
       showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "alts", q, scroll }, t, ret });
     }));
     $("#sw-q").addEventListener("input", e => { q = e.target.value; $("#sw-list").innerHTML = rows(); bind(); });
+    bindPills(t, slot, idx, ret, { back: "alts" });
     $("#sw-other").addEventListener("click", () => showOther(t, slot, idx, {}, ret));
+    bind();
+    if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
+  }
+
+  const topPills = t => `<div class="plan-pills">${t.dateStr ? `<button class="plan-pill" data-more="new">✨ Receta nueva</button><button class="plan-pill" data-more="free">✏️ Apunte rápido</button>` : ""}<button class="plan-pill" id="sw-mine">📖 Mis recetas</button></div>`;
+  function bindPills(t, slot, idx, ret, backState) {
+    $$("#ovPS [data-more]").forEach(b => b.addEventListener("click", () => { closeSheet(); ctx.addFlow(b.dataset.more, t.dateStr, slot, idx); })); // sustituye este plato
+    $("#sw-mine")?.addEventListener("click", () => showMine(t, slot, idx, { ...backState }, ret));
+  }
+
+  // MIS RECETAS (selector): tus recetas propias, para sustituir este plato.
+  function showMine(t, slot, idx, state = {}, ret) {
+    const cur = idsOf(t, slot)[idx];
+    let q = state.q || "";
+    const mine = () => ctx.getRecipes().filter(r => r.source !== "dieta" && r.id !== cur && (!q || norm(r.name).includes(norm(q)))).sort((a, b) => a.name.localeCompare(b.name, "es"));
+    const rows = () => optRows(mine()) || `<div class="plan-none">${q ? "Sin coincidencias." : "Aún no tienes recetas propias. Crea una con «Receta nueva»."}</div>`;
+    openScreen({
+      title: "Mis recetas",
+      body: `
+        <input type="text" id="sw-q" class="plan-search" placeholder="Buscar en mis recetas" value="${escapeHtml(q)}" autocomplete="off">
+        <div class="plan-list" id="sw-list">${rows()}</div>`,
+      onBack: () => state.back === "other" ? showOther(t, slot, idx, { noAlts: state.noAlts }, ret) : showAlts(t, slot, idx, {}, ret)
+    });
+    const bind = () => $$("#sw-list .plan-opt").forEach(b => b.addEventListener("click", () => {
+      const scroll = $("#ps-scroll")?.scrollTop || 0;
+      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "mine", q, scroll, back: state.back, noAlts: state.noAlts }, t, ret });
+    }));
+    $("#sw-q").addEventListener("input", e => { q = e.target.value; $("#sw-list").innerHTML = rows(); bind(); });
     bind();
     if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
   }
@@ -568,27 +613,25 @@ export function initPlan(ctx) {
   // ELEGIR OTRO PLATO: recetas guardadas y otros platos del plan que NO están entre las alternativas propuestas.
   function showOther(t, slot, idx, state = {}, ret) {
     const cur = idsOf(t, slot)[idx];
-    const proposed = new Set(altsOf(cur)); if (cur) proposed.add(cur);
+    const proposed = new Set(altsOf(cur, t, slot)); if (cur) proposed.add(cur);
     let q = state.q || "";
     const slotLabel = PLAN_SLOTS.find(s => s.id === slot).label;
     const byName = (a, b) => a.name.localeCompare(b.name, "es");
     const sectionsFor = () => {
-      const all = ctx.getRecipes().filter(r => !proposed.has(r.id));
+      const all = ctx.getRecipes().filter(r => r.source === "dieta" && !proposed.has(r.id) && !r.altFor);
       if (q) return [{ h: "", list: all.filter(r => norm(r.name).includes(norm(q))).sort(byName) }];
-      return [
-        { h: "Mis recetas", list: all.filter(r => r.source !== "dieta").sort(byName) },
-        { h: `Otros platos del plan · ${slotLabel.toLowerCase()}`, list: all.filter(r => r.source === "dieta" && (r.slots || []).includes(slot)).sort(byName) }
-      ].filter(x => x.list.length);
+      const same = all.filter(r => (r.slots || []).includes(slot)).sort(byName);
+      return [{ h: `Otros platos del plan · ${slotLabel.toLowerCase()}`, list: same.length ? same : all.sort(byName) }];
     };
     const rows = () => sectionsFor().map(sec => (sec.h ? `<div class="plan-sec-h">${escapeHtml(sec.h)}</div>` : "") + optRows(sec.list)).join("") || `<div class="plan-none">Sin coincidencias.</div>`;
     const back = state.noAlts ? () => showDish({ id: cur, slot, idx, mode: "plan", t, ret }) : () => showAlts(t, slot, idx, {}, ret);
-    const note = state.noAlts ? "El plan no propone alternativas para este plato. Elige una receta tuya u otro plato."
-      : q ? "Resultados entre tus recetas y los demás platos." : "Recetas guardadas y platos que no están entre las alternativas propuestas.";
+    const note = state.noAlts ? "El plan no propone alternativas para este plato. Puedes usar una receta tuya o elegir otro plato del plan."
+      : q ? "Resultados entre los platos del plan." : "Otros platos del plan que no están entre las alternativas propuestas.";
     openScreen({
       title: "Elegir otro plato",
       body: `
-        <input type="text" id="sw-q" class="plan-search" placeholder="Buscar platos y recetas" value="${escapeHtml(q)}" autocomplete="off">
-        ${t.dateStr ? `<div class="plan-pills"><button class="plan-pill" data-more="new">✨ Receta nueva</button><button class="plan-pill" data-more="free">✏️ Apunte rápido</button></div>` : ""}
+        <input type="text" id="sw-q" class="plan-search" placeholder="Buscar platos del plan" value="${escapeHtml(q)}" autocomplete="off">
+        ${topPills(t)}
         <div class="plan-note" id="sw-note">${note}</div>
         <div class="plan-list" id="sw-list">${rows()}</div>`,
       onBack: back
@@ -597,10 +640,10 @@ export function initPlan(ctx) {
       const scroll = $("#ps-scroll")?.scrollTop || 0;
       showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "other", q, scroll, noAlts: state.noAlts }, t, ret });
     }));
-    $$("#ovPS [data-more]").forEach(b => b.addEventListener("click", () => { closeSheet(); ctx.addFlow(b.dataset.more, t.dateStr, slot, idx); })); // sustituye este plato
+    bindPills(t, slot, idx, ret, { back: "other", noAlts: state.noAlts });
     $("#sw-q").addEventListener("input", e => {
       q = e.target.value; $("#sw-list").innerHTML = rows(); bind();
-      $("#sw-note").textContent = q ? "Resultados entre tus recetas y los demás platos." : note;
+      $("#sw-note").textContent = q ? "Resultados entre los platos del plan." : note;
     });
     bind();
     if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
