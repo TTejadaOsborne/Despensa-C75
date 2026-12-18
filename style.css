@@ -1147,3 +1147,11 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
 /* Raciones Tomás / Bea */
 .plan-chip-btn { border: 0; font: inherit; cursor: pointer; }
 .plan-ing-g small { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 500; color: var(--muted, #6b7280); white-space: nowrap; }
+
+/* Favoritos */
+.plan-fav { flex: 0 0 auto; font-size: 24px; line-height: 1; padding: 8px 6px; color: #B8C4C9; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+.plan-fav.on { color: #F5B301; }
+.plan-filters { margin: 0 0 8px; }
+.plan-pill.fav-chip.on { background: #F5B301; color: #fff; }
+.plan-pill.fav-chip b { font-weight: 800; margin-left: 2px; }
+.plan-chip2.fav-big.on { background: #FFF3CC; color: #8A6100; }

@@ -589,3 +589,11 @@ Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (cach
 - «Mis recetas» ya no se mezcla con las alternativas: el atajo abre un selector solo con tus recetas propias.
 - «Elegir otro plato del plan» (pie) lista otros platos del plan, sin recetas propias.
 - Caché `despensa-v10`.
+
+## v3.6 — Favoritos y alternativas en orden alfabético
+
+- **⭐ Favoritos:** estrella ☆/★ en cada fila (alternativas, Mis recetas, Elegir otro plato) y chip «☆ Favorito» en la ficha. Se guarda en la receta (`fav`), así que lo ven los dos móviles.
+- Filtro «⭐ Favoritos n» sobre la lista de alternativas (también en Mis recetas y Elegir otro plato). Se conserva al abrir una ficha y volver.
+- Las alternativas se ordenan **alfabéticamente**.
+- Recargar el plan con «Reemplazar» conserva los favoritos.
+- Caché `despensa-v11`.

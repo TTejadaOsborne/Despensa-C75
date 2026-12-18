@@ -81,6 +81,18 @@ export function initPlan(ctx) {
   onSnapshot(portionsRef, snap => { if (snap.exists()) { const d = snap.data(); portions = { tomas: factor(d.tomas ?? 1), bea: factor(d.bea ?? 1) }; } ctx.onPlanChange?.(); });
 
   const recipeById = id => ctx.getRecipes().find(r => r.id === id);
+  // Favoritos: campo `fav` en la receta (se comparte entre los dos móviles). `favHook` refresca el contador del filtro de la pantalla abierta.
+  let favHook = null;
+  const favStar = r => `<span class="plan-fav ${r.fav ? "on" : ""}" data-fav="${r.id}" role="button" aria-label="Favorito">${r.fav ? "★" : "☆"}</span>`;
+  const favCount = ids => ids.reduce((n, id) => n + (recipeById(id)?.fav ? 1 : 0), 0);
+  function toggleFav(id) {
+    const r = recipeById(id); if (!r) return null;
+    r.fav = !r.fav; // optimista; el snapshot de Firestore lo confirma
+    setDoc(doc(db, "recipes", id), { fav: r.fav }, { merge: true }).catch(() => {});
+    favHook?.();
+    return r.fav;
+  }
+  const favChip = (on, n) => `<div class="plan-filters"><button class="plan-pill fav-chip ${on ? "on" : ""}" id="sw-fav">⭐ Favoritos <b id="sw-favn">${n}</b></button></div>`;
   const productById = id => ctx.getProducts().find(p => p.id === id);
   const savePlan = patch => setDoc(planRef, patch, { merge: true });
 
@@ -265,6 +277,13 @@ export function initPlan(ctx) {
         ${footer ? `<div class="plan-foot-bar">${footer}</div>` : ""}
       </div>`;
     $("#ps-back").addEventListener("click", onBack || closeSheet);
+    favHook = null;
+    $("#ps-scroll")?.addEventListener("click", e => {
+      const s = e.target.closest?.(".plan-fav"); if (!s) return;
+      e.stopPropagation(); e.preventDefault(); // no abre la ficha
+      const on = toggleFav(s.dataset.fav); if (on == null) return;
+      $$(`#ps-scroll .plan-fav[data-fav="${s.dataset.fav}"]`).forEach(x => { x.classList.toggle("on", on); x.textContent = on ? "★" : "☆"; });
+    }, true);
   }
 
   // Plato base de una lista de alternativas: el propio plato, aquel del que es alternativa, o el que lo lista
@@ -316,6 +335,7 @@ export function initPlan(ctx) {
         <div class="plan-chips2">
           <button class="plan-chip2 plan-chip-btn" id="pd-portions" title="Cambiar raciones">${ICON_PERSON}Tomás + Bea</button>
           ${r.minutes ? `<span class="plan-chip2">${ICON_CLOCK}${fmtNum(r.minutes)} min</span>` : ""}
+          <button class="plan-chip2 plan-chip-btn fav-big ${r.fav ? "on" : ""}" id="pd-fav">${r.fav ? "★ Favorito" : "☆ Favorito"}</button>
         </div>
         ${/^https?:\/\//i.test(r.url || "") ? `<a class="plan-link" href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">🔗 Ver receta original</a>` : ""}
         ${hasPrep ? `<div class="plan-tabs"><button data-tab="ing" class="${curTab === "ing" ? "on" : ""}">Ingredientes</button><button data-tab="prep" class="${curTab === "prep" ? "on" : ""}">Preparación</button></div>` : `<div style="height:6px"></div>`}
@@ -334,6 +354,7 @@ export function initPlan(ctx) {
     });
     $$("#ovPS .plan-tabs button").forEach(b => b.addEventListener("click", () => again({ tab: b.dataset.tab })));
     $("#pd-photo").addEventListener("click", () => $("#pd-file").click());
+    $("#pd-fav")?.addEventListener("click", e => { const on = toggleFav(id); if (on == null) return; e.currentTarget.classList.toggle("on", on); e.currentTarget.textContent = on ? "★ Favorito" : "☆ Favorito"; });
     $("#pd-portions")?.addEventListener("click", () => showPortions(() => showDish({ id, slot, idx, mode, tab: curTab, from, t, ret, locked })));
     $("#pd-file").addEventListener("change", async e => {
       const file = e.target.files[0]; if (!file) return;
@@ -549,7 +570,7 @@ export function initPlan(ctx) {
     <button class="plan-opt" data-id="${r.id}">
       ${thumbHtml(r)}
       <span class="plan-dish-name">${escapeHtml(r.name)}<small>${[r.minutes ? r.minutes + " min" : "", ((r.ingredients || []).length || (r.pending || []).length) ? "" : "sin receta cargada"].filter(Boolean).join(" · ")}</small></span>
-      <span class="plan-chev">›</span>
+      ${favStar(r)}<span class="plan-chev">›</span>
     </button>`).join("");
 
   // CAMBIAR PLATO: únicamente las alternativas que propone el plan para este plato.
@@ -557,14 +578,15 @@ export function initPlan(ctx) {
     const cur = idsOf(t, slot)[idx];
     const ids = altsOf(cur, t, slot);
     if (!ids.length) return showOther(t, slot, idx, { ...state, noAlts: true }, ret); // sin alternativas propuestas: directo a "otro plato"
-    let q = state.q || "";
-    const list = () => ids.map(recipeById).filter(r => r && (!q || norm(r.name).includes(norm(q))));
-    const rows = () => optRows(list()) || `<div class="plan-none">Sin coincidencias entre las alternativas.</div>`;
+    let q = state.q || "", fav = !!state.fav;
+    const list = () => ids.map(recipeById).filter(r => r && (!fav || r.fav) && (!q || norm(r.name).includes(norm(q)))).sort((a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" })); // orden alfabético
+    const rows = () => optRows(list()) || `<div class="plan-none">${fav && !q ? "Aún no has marcado ninguna de estas alternativas como favorita. Toca ☆ en las que más os gusten." : "Sin coincidencias entre las alternativas."}</div>`;
     openScreen({
       title: "Cambiar plato",
       body: `
         <h3 class="plan-h2">Alternativas de tu nutricionista</h3>
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar entre las ${ids.length} alternativas" value="${escapeHtml(q)}" autocomplete="off">
+        ${favChip(fav, favCount(ids))}
         ${topPills(t)}
         <div class="plan-note">Las ${ids.length} alternativas que propone el plan para esta ${(PLAN_SLOTS.find(s => s.id === slot)?.label || "comida").toLowerCase()}.</div>
         <div class="plan-list" id="sw-list">${rows()}</div>`,
@@ -573,10 +595,12 @@ export function initPlan(ctx) {
     });
     const bind = () => $$("#sw-list .plan-opt").forEach(b => b.addEventListener("click", () => {
       const scroll = $("#ps-scroll")?.scrollTop || 0;
-      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "alts", q, scroll }, t, ret });
+      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "alts", q, scroll, fav }, t, ret });
     }));
     $("#sw-q").addEventListener("input", e => { q = e.target.value; $("#sw-list").innerHTML = rows(); bind(); });
     bindPills(t, slot, idx, ret, { back: "alts" });
+    favHook = () => { $("#sw-favn").textContent = favCount(ids); };
+    $("#sw-fav").addEventListener("click", () => { fav = !fav; $("#sw-fav").classList.toggle("on", fav); $("#sw-list").innerHTML = rows(); bind(); });
     $("#sw-other").addEventListener("click", () => showOther(t, slot, idx, {}, ret));
     bind();
     if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
@@ -591,21 +615,25 @@ export function initPlan(ctx) {
   // MIS RECETAS (selector): tus recetas propias, para sustituir este plato.
   function showMine(t, slot, idx, state = {}, ret) {
     const cur = idsOf(t, slot)[idx];
-    let q = state.q || "";
-    const mine = () => ctx.getRecipes().filter(r => r.source !== "dieta" && r.id !== cur && (!q || norm(r.name).includes(norm(q)))).sort((a, b) => a.name.localeCompare(b.name, "es"));
+    let q = state.q || "", fav = !!state.fav;
+    const mineFavs = () => ctx.getRecipes().filter(r => r.source !== "dieta" && r.id !== cur && r.fav).length;
+    const mine = () => ctx.getRecipes().filter(r => r.source !== "dieta" && r.id !== cur && (!fav || r.fav) && (!q || norm(r.name).includes(norm(q)))).sort((a, b) => a.name.localeCompare(b.name, "es"));
     const rows = () => optRows(mine()) || `<div class="plan-none">${q ? "Sin coincidencias." : "Aún no tienes recetas propias. Crea una con «Receta nueva»."}</div>`;
     openScreen({
       title: "Mis recetas",
       body: `
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar en mis recetas" value="${escapeHtml(q)}" autocomplete="off">
+        ${favChip(fav, mineFavs())}
         <div class="plan-list" id="sw-list">${rows()}</div>`,
       onBack: () => state.back === "other" ? showOther(t, slot, idx, { noAlts: state.noAlts }, ret) : showAlts(t, slot, idx, {}, ret)
     });
     const bind = () => $$("#sw-list .plan-opt").forEach(b => b.addEventListener("click", () => {
       const scroll = $("#ps-scroll")?.scrollTop || 0;
-      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "mine", q, scroll, back: state.back, noAlts: state.noAlts }, t, ret });
+      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "mine", q, scroll, fav, back: state.back, noAlts: state.noAlts }, t, ret });
     }));
     $("#sw-q").addEventListener("input", e => { q = e.target.value; $("#sw-list").innerHTML = rows(); bind(); });
+    favHook = () => { $("#sw-favn").textContent = mineFavs(); };
+    $("#sw-fav").addEventListener("click", () => { fav = !fav; $("#sw-fav").classList.toggle("on", fav); $("#sw-list").innerHTML = rows(); bind(); });
     bind();
     if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
   }
@@ -614,16 +642,17 @@ export function initPlan(ctx) {
   function showOther(t, slot, idx, state = {}, ret) {
     const cur = idsOf(t, slot)[idx];
     const proposed = new Set(altsOf(cur, t, slot)); if (cur) proposed.add(cur);
-    let q = state.q || "";
+    let q = state.q || "", fav = !!state.fav;
     const slotLabel = PLAN_SLOTS.find(s => s.id === slot).label;
     const byName = (a, b) => a.name.localeCompare(b.name, "es");
     const sectionsFor = () => {
-      const all = ctx.getRecipes().filter(r => r.source === "dieta" && !proposed.has(r.id) && !r.altFor);
+      const all = ctx.getRecipes().filter(r => r.source === "dieta" && !proposed.has(r.id) && !r.altFor && (!fav || r.fav));
       if (q) return [{ h: "", list: all.filter(r => norm(r.name).includes(norm(q))).sort(byName) }];
       const same = all.filter(r => (r.slots || []).includes(slot)).sort(byName);
       return [{ h: `Otros platos del plan · ${slotLabel.toLowerCase()}`, list: same.length ? same : all.sort(byName) }];
     };
     const rows = () => sectionsFor().map(sec => (sec.h ? `<div class="plan-sec-h">${escapeHtml(sec.h)}</div>` : "") + optRows(sec.list)).join("") || `<div class="plan-none">Sin coincidencias.</div>`;
+    const otherFavs = () => ctx.getRecipes().filter(r => r.source === "dieta" && !proposed.has(r.id) && !r.altFor && r.fav).length;
     const back = state.noAlts ? () => showDish({ id: cur, slot, idx, mode: "plan", t, ret }) : () => showAlts(t, slot, idx, {}, ret);
     const note = state.noAlts ? "El plan no propone alternativas para este plato. Puedes usar una receta tuya o elegir otro plato del plan."
       : q ? "Resultados entre los platos del plan." : "Otros platos del plan que no están entre las alternativas propuestas.";
@@ -631,6 +660,7 @@ export function initPlan(ctx) {
       title: "Elegir otro plato",
       body: `
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar platos del plan" value="${escapeHtml(q)}" autocomplete="off">
+        ${favChip(fav, otherFavs())}
         ${topPills(t)}
         <div class="plan-note" id="sw-note">${note}</div>
         <div class="plan-list" id="sw-list">${rows()}</div>`,
@@ -638,9 +668,11 @@ export function initPlan(ctx) {
     });
     const bind = () => $$("#sw-list .plan-opt").forEach(b => b.addEventListener("click", () => {
       const scroll = $("#ps-scroll")?.scrollTop || 0;
-      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "other", q, scroll, noAlts: state.noAlts }, t, ret });
+      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "other", q, scroll, fav, noAlts: state.noAlts }, t, ret });
     }));
     bindPills(t, slot, idx, ret, { back: "other", noAlts: state.noAlts });
+    favHook = () => { $("#sw-favn").textContent = otherFavs(); };
+    $("#sw-fav").addEventListener("click", () => { fav = !fav; $("#sw-fav").classList.toggle("on", fav); $("#sw-list").innerHTML = rows(); bind(); });
     $("#sw-q").addEventListener("input", e => {
       q = e.target.value; $("#sw-list").innerHTML = rows(); bind();
       $("#sw-note").textContent = q ? "Resultados entre los platos del plan." : note;
@@ -683,7 +715,7 @@ export function initPlan(ctx) {
       <button class="plan-opt" data-id="${r.id}">
         ${thumbHtml(r)}
         <span class="plan-dish-name">${escapeHtml(r.name)}<small>${[r.minutes ? r.minutes + " min" : "", r.url ? "🔗 con enlace" : "", ((r.ingredients || []).length || (r.pending || []).length) ? "" : "sin ingredientes"].filter(Boolean).join(" · ")}</small></span>
-        <span class="plan-chev">›</span>
+        ${favStar(r)}<span class="plan-chev">›</span>
       </button>`).join("") || `<div class="plan-none">${own().length ? "Sin coincidencias." : "Aún no tienes recetas propias. Cuando encuentres una (Instagram, una web…), añádela aquí con su enlace y sus ingredientes."}</div>`;
     openScreen({
       title: "Mis recetas",
@@ -1061,7 +1093,7 @@ export function initPlan(ctx) {
           byProduct[pid] = { productId: pid, name: i.name, amount: Math.round(amount * 1000) / 1000, unit: prod.unit, grams: i.grams, measure: i.measure ?? null, ...(i.units != null ? { units: i.units } : {}) };
           ingredients.push(byProduct[pid]);
         });
-        writes.push(() => setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, pending, notes: (d.steps || []).join("\n"), tip: d.tip || "", minutes: d.minutes ?? null, url: "", source: "dieta", slots: d.slots, alternatives: d.alternatives || (ex?.alternatives || []), altFor: d.altFor || null, rating: ex?.rating || 0, thumb: ex?.thumb || "", hasImage: !!ex?.hasImage }));
+        writes.push(() => setDoc(doc(db, "recipes", d.id), { name: d.name, ingredients, extras, pending, notes: (d.steps || []).join("\n"), tip: d.tip || "", minutes: d.minutes ?? null, url: "", source: "dieta", slots: d.slots, alternatives: d.alternatives || (ex?.alternatives || []), altFor: d.altFor || null, rating: ex?.rating || 0, thumb: ex?.thumb || "", hasImage: !!ex?.hasImage, fav: !!ex?.fav }));
       }
       await runAll(writes, "Guardando recetas");
       if (overwrite || !plan) await setDoc(planRef, { version: data.version || 1, source: data.source || "", times: data.times || {}, days: data.days });
