@@ -49,7 +49,6 @@ const productsCol = collection(db, "products");
 const recipesCol = collection(db, "recipes");
 const menuCol = collection(db, "menu");
 const historyCol = collection(db, "history");
-const inspirationsCol = collection(db, "inspirations");
 
 // --- Productos ---
 export function listenProducts(cb) {
@@ -156,29 +155,4 @@ export async function deleteHistoryEntry(id) {
 
 export async function updateHistoryEntry(id, patch) {
   return updateDoc(doc(db, "history", id), patch);
-}
-
-// --- Ideas de inspiración (enlaces externos: web, Instagram, TikTok, YouTube...) ---
-export function listenInspirations(cb) {
-  const q = query(inspirationsCol, orderBy("createdAt", "desc"));
-  return onSnapshot(q, snap => {
-    const items = [];
-    snap.forEach(d => items.push({ id: d.id, ...d.data() }));
-    cb(items);
-  });
-}
-
-export async function addInspiration(insp) {
-  return addDoc(inspirationsCol, {
-    title: insp.title || "",
-    url: insp.url,
-    tags: insp.tags || [],
-    source: insp.source || "web",
-    extractedIngredients: insp.extractedIngredients || [],
-    createdAt: serverTimestamp()
-  });
-}
-
-export async function deleteInspiration(id) {
-  return deleteDoc(doc(db, "inspirations", id));
 }

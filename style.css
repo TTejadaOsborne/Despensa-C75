@@ -1140,3 +1140,10 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea { font-size: 16px !important; }
 }
 .plan-edit-bot .pe-g, .plan-edit-bot .pe-unit, .plan-edit-row > .pe-link { font-size: 16px; }
+
+/* Enlace a la receta original (Instagram, web…) */
+.plan-link { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 10px; padding: 8px 14px; border-radius: 999px; background: var(--primary-soft, #E0F2F5); color: var(--primary, #0B7A8F); font-weight: 700; font-size: 14px; text-decoration: none; }
+
+/* Raciones Tomás / Bea */
+.plan-chip-btn { border: 0; font: inherit; cursor: pointer; }
+.plan-ing-g small { display: block; margin-top: 2px; font-size: 11.5px; font-weight: 500; color: var(--muted, #6b7280); white-space: nowrap; }

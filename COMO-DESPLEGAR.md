@@ -535,3 +535,49 @@ Así, un ingrediente que no importaste lo puedes incluir más adelante en cualqu
 3. El plan ya cargado en Firestore se conserva. Para llenar una semana: Menú → ⋯ → "Aplicar el plan a esta semana".
 
 Nota: las secciones anteriores de esta guía que hablan de la pestaña Plan, de Historial o del importador de PDF describen versiones antiguas.
+
+
+---
+
+## v3.1: imagen de cada plato
+
+- En la ficha de cualquier plato hay un recuadro **📷 Añadir imagen del plato** (arriba). Elige una foto o imagen del móvil; se reduce sola (≈ 900 px, menos de 400 KB) y se guarda en Firestore. Con imagen puesta, el botón pasa a **📷 Cambiar**; para quitarla: ☰ → **Quitar imagen**.
+- La imagen aparece en grande en la ficha y como miniatura en Menú, plan base y listas de platos.
+- **Cargar varias a la vez:** Menú → ⋯ → **Cargar imágenes de platos**. Elige todas las imágenes; cada una se asigna al plato cuyo nombre coincide con el del fichero (da igual mayúsculas, tildes y signos: `bacalao-con-arroz-basmati-y-setas.png` vale). La hoja te avisa de las que no encuentran plato antes de subir. El fichero `nombres-platos.txt` lista los 137 nombres exactos.
+- Dónde se guarda: la miniatura (≈ 5–12 KB) va en la propia receta y la imagen grande en la colección `images`, que se lee solo al abrir la ficha. No usa Firebase Storage (exige plan de pago); las reglas actuales ya permiten la colección `images`.
+- Volver a cargar el plan con "Reemplazar" conserva las imágenes.
+- Límite práctico: unos 137 platos × ~300 KB ≈ 40 MB, muy por debajo del 1 GiB gratuito de Firestore.
+
+## v3.2: unidades editables y editor único de platos
+
+- **Cantidad + unidad por ingrediente.** En «Editar plato» cada ingrediente tiene cantidad, unidad (g, kg, ml, l, cda, cdta, taza, ud, bolsa, bote, paq.) y producto del inventario. Al enlazar un producto, la unidad por defecto es la del producto (no «g»), salvo que ya haya cantidad o hayas elegido otra. Los platos de la nutricionista conservan sus gramos.
+- **Equivalencias.** 1 cda = 15 g/ml, 1 cdta = 5, 1 taza = 240 (aproximadas); 1 ml ≈ 1 g. Si la unidad no equivale a la del producto (p. ej. «ud» sobre un producto en g), se guarda la cantidad, aparece un aviso y no se descuenta del inventario.
+- **Cambios que no se veían:** (1) al cambiar el producto enlazado se perdía la cantidad y quedaba «no medido»; (2) la medida casera original («1 cucharada») se conservaba aunque cambiaras la cantidad; (3) las cantidades en unidades se perdían. Los tres corregidos. La medida casera solo se mantiene mientras no toques cantidad ni unidad.
+- **Un solo editor.** «Receta nueva» y «Editar receta» usan el mismo editor que los platos del plan (con enlace, y «Eliminar este plato» en las recetas propias; al eliminar se borra también su imagen).
+- **Guardado sin colgarse:** si no hay conexión, «Guardar» ya no se queda esperando al servidor (el cambio se sincroniza al volver la red).
+- **iPhone:** todos los campos tienen ahora 16 px para que Safari no haga zoom al enfocarlos (causa probable de que la pantalla se viera cortada por la derecha).
+- Ficheros que cambian: `app.js`, `plan.js`, `style.css`, `service-worker.js` (cache v7).
+
+## v3.3: «Cambiar plato» solo con las alternativas del plan
+
+- **Cambiar plato** (sobre un plato ya puesto) muestra únicamente las alternativas que propone la nutricionista para ese plato (p. ej. las 79 de la comida del día 1, las 35 del desayuno). El buscador filtra solo dentro de ellas. No aparecen platos de otros días ni recetas guardadas.
+- Botón fijo **«Elegir otro plato · mis recetas y más»**: abre una pantalla con tus recetas guardadas y los demás platos del plan que *no* están ya entre las alternativas, con buscador y los atajos Receta nueva / Apunte rápido / Qué puedo cocinar / Inspiración. Lo que elijas (o crees desde esos atajos) **sustituye** el plato, no se añade.
+- Si el plato no tiene alternativas cargadas (media mañana, merienda, cena, «Pera», recetas propias…), «Cambiar plato» va directamente a «Elegir otro plato» con un aviso. Las alternativas de esos huecos hay que cargarlas en el JSON del plan, igual que las de la comida del día 1.
+- «+ Añadir plato» (hueco vacío o plato extra) no cambia: lista completa y atajos.
+- Ficheros que cambian: `plan.js`, `app.js`, `service-worker.js` (cache v8).
+
+## v3.4 — Simplificación, «Mis recetas» y raciones (Tomás + Bea)
+
+**Quitado:** «Qué puedo cocinar» e «Inspiración» (pantallas, atajos y código). Los datos antiguos de `inspirations` siguen en Firestore pero ya no se ven; no se borran.
+
+**Mis recetas** (Menú ⋯ → 📖 Mis recetas): lista de recetas propias con buscador, «+ Nueva receta» (nombre, ingredientes, pasos y **enlace**) y, en la ficha, botón «🔗 Ver receta original». Se usan desde «Cambiar plato → Elegir otro plato» y «Añadir plato».
+
+**Raciones** (Menú ⋯ → 👥 Raciones, o tocando «Tomás + Bea» en una ficha): factor de Tomás y de Bea sobre la ración base (1 = la de la receta/nutricionista; Bea 0,8 = un 80 %). Se guarda en Firestore `state/portions` (`{tomas, bea}`).
+- Fichas: total y desglose «Tomás … · Bea …» por ingrediente.
+- Compra del plan: cantidades para los dos (se retira el campo «Personas»).
+- «Hecho»: descuenta del inventario la suma de los dos.
+- Por defecto 1 + 1 (el doble que antes). Si Bea come menos, ajústalo en Raciones.
+
+**Arreglo:** «Añadir a la compra» desde una receta propia fallaba si no había plan cargado.
+
+Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (caché `despensa-v9`). No se toca `firebase-config.js`, `index.html` ni `pdf-import.js`.

@@ -3,8 +3,7 @@ import {
   listenProducts, addProduct, updateProduct, deleteProduct,
   listenRecipes, addRecipe, updateRecipe, deleteRecipe,
   listenMenu, setMealSlot,
-  listenHistory, addHistoryEntry, deleteHistoryEntry, updateHistoryEntry,
-  listenInspirations, addInspiration, deleteInspiration
+  listenHistory, addHistoryEntry, deleteHistoryEntry, updateHistoryEntry
 } from "./data.js";
 import {
   db, doc, setDoc, onSnapshot, updateDoc, logout
@@ -16,7 +15,6 @@ let products = [];
 let recipes = [];
 let menuByDate = {};
 let history = [];
-let inspirations = [];
 let shoppingChecked = {}; // { productId: true }
 let shoppingQty = {}; // { productId: cantidad a comprar }
 let selectedDayOffset = 0;
@@ -24,7 +22,7 @@ let selectedLocation = "Todas";
 let invSearchText = "";
 let dishAddSearch = {}; // "slot-idx" -> { open, filter }
 let menuScrolledToToday = false;
-let syncFlags = { products: false, recipes: false, menu: false, history: false, shopping: false, inspirations: false };
+let syncFlags = { products: false, recipes: false, menu: false, history: false, shopping: false };
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => Array.from(document.querySelectorAll(sel));
@@ -95,7 +93,6 @@ listenProducts(items => { products = items; syncFlags.products = true; renderAll
 listenRecipes(items => { recipes = items; syncFlags.recipes = true; renderAll(); });
 listenMenu(map => { menuByDate = map; syncFlags.menu = true; renderAll(); });
 listenHistory(items => { history = items; syncFlags.history = true; renderAll(); });
-listenInspirations(items => { inspirations = items; syncFlags.inspirations = true; renderAll(); });
 
 function updateSyncStatus() {
   const allOk = Object.values(syncFlags).every(Boolean);
@@ -725,6 +722,8 @@ function openMenuMore() {
       ${item("mm-apply", "📅", `Aplicar el plan a ${wk.lower}`, "Rellena de lunes a domingo con el plan base")}
       ${item("mm-week", "🗓️", "Resumen de la semana", "Todas las comidas de un vistazo")}
       ${item("mm-base", "🥗", "Ver plan base (Día 1–7)", "La plantilla original, para consultarla o ajustarla")}
+      ${item("mm-portions", "👥", "Raciones", "Cuánto come cada uno: Tomás y Bea")}
+      ${item("mm-recipes", "📖", "Mis recetas", "Tus recetas propias: añade aquí lo que encuentres, con su enlace")}
       ${item("mm-img", "🖼️", "Cargar imágenes de platos", "Varias a la vez, por el nombre del fichero")}
       ${item("mm-load", "📥", "Cargar o actualizar el plan", "Desde el fichero JSON de tu nutricionista")}
       <div class="sheet-actions" style="margin-top:4px;"><button class="btn btn-secondary btn-block" id="mm-close">Cerrar</button></div>
@@ -734,6 +733,8 @@ function openMenuMore() {
   $("#mm-apply").addEventListener("click", () => planApi.openApply(weekDates(mon), wk.lower));
   $("#mm-week").addEventListener("click", openWeekView);
   $("#mm-base").addEventListener("click", () => planApi.openBase(1));
+  $("#mm-portions").addEventListener("click", () => planApi.openPortions());
+  $("#mm-recipes").addEventListener("click", () => planApi.openMyRecipes());
   $("#mm-img").addEventListener("click", () => planApi.openImageBulk());
   $("#mm-load").addEventListener("click", () => planApi.openImport());
 }
@@ -897,7 +898,8 @@ function markDone(dateStr, slotId) {
     if (!d.recipeId) return;
     const r = recipes.find(x => x.id === d.recipeId);
     if (!r) return;
-    const base = Object.fromEntries((r.ingredients || []).filter(i => i.productId && i.amount != null).map(i => [i.productId, i.amount]));
+    const k = planApi.getPortions().total; // Tomás + Bea
+    const base = Object.fromEntries((r.ingredients || []).filter(i => i.productId && i.amount != null).map(i => [i.productId, Math.round(i.amount * k * 1000) / 1000]));
     Object.entries(d.customIngredients || base).forEach(([pid, amt]) => { pool[pid] = (pool[pid] || 0) + amt; });
   });
   // Solo se ofrece descontar lo que tiene existencias; lo demás (stock 0) se deja sin marcar para no dejar el inventario en negativo
@@ -979,7 +981,7 @@ function modifyCooked(dateStr, slotId) {
     if (!r) return;
     (r.ingredients || []).forEach(ing => {
       if (!ing.productId || ing.amount == null) return;
-      pool[ing.productId] = (pool[ing.productId] || 0) + ing.amount;
+      pool[ing.productId] = (pool[ing.productId] || 0) + Math.round(ing.amount * planApi.getPortions().total * 1000) / 1000;
     });
   });
   const initialSelected = {};
@@ -1044,27 +1046,11 @@ function openMealSheet(dateStr, slotId, dishIndex, startAt) {
       <div class="overlay" id="ov">
         <div class="sheet">
           <h3>${isEditingDish ? "Modificar plato" : "Añadir plato"} · ${slotLabel} — ${escapeHtml(dayLabel)}</h3>
-          <div class="option-card" id="opt-suggest">
-            <div class="oc-icon">💡</div>
-            <div class="oc-text">
-              <div class="oc-title">Qué puedo cocinar</div>
-              <div class="oc-sub">Recetas ordenadas por lo que ya tienes</div>
-            </div>
-            <div class="oc-chevron">›</div>
-          </div>
           <div class="option-card" id="opt-new">
             <div class="oc-icon">✨</div>
             <div class="oc-text">
               <div class="oc-title">Crear receta nueva</div>
               <div class="oc-sub">Con ingredientes y cantidades de tu despensa</div>
-            </div>
-            <div class="oc-chevron">›</div>
-          </div>
-          <div class="option-card" id="opt-inspiration">
-            <div class="oc-icon">💭</div>
-            <div class="oc-text">
-              <div class="oc-title">Buscar inspiración</div>
-              <div class="oc-sub">Tus enlaces guardados</div>
             </div>
             <div class="oc-chevron">›</div>
           </div>
@@ -1084,13 +1070,11 @@ function openMealSheet(dateStr, slotId, dishIndex, startAt) {
     $("#modalRoot").innerHTML = html;
     $("#m-cancel").addEventListener("click", closeSheet);
     $("#ov").addEventListener("click", e => { if (e.target.id === "ov") closeSheet(); });
-    $("#opt-suggest").addEventListener("click", () => openSuggestionsSheet());
     $("#opt-new").addEventListener("click", () => {
       openRecipeEditor(null, (id, name) => {
         applyDish({ recipeId: id, recipeName: name });
       });
     });
-    $("#opt-inspiration").addEventListener("click", () => openInspirationSheet());
     $("#opt-free").addEventListener("click", renderFreeText);
   };
 
@@ -1159,315 +1143,13 @@ function openMealSheet(dateStr, slotId, dishIndex, startAt) {
 
   const starts = {
     new: () => openRecipeEditor(null, (id, name) => applyDish({ recipeId: id, recipeName: name })),
-    free: renderFreeText,
-    suggest: () => openSuggestionsSheet(),
-    inspiration: () => openInspirationSheet()
+    free: renderFreeText
   };
   (starts[startAt] || renderHome)();
 }
 
-// ---------- Recetas ----------
-function openRecipesSheet() {
-  const html = `
-    <div class="overlay" id="ov">
-      <div class="sheet">
-        <h3>Recetas</h3>
-        <div id="recipeList">${recipes.length ? "" : `<p style="font-size:13px;color:var(--text-soft);">Aún no tienes recetas guardadas.</p>`}</div>
-        ${recipes.map(r => `
-          <div class="product-row" data-rid="${r.id}">
-            <div class="product-info">
-              <div class="product-name">${escapeHtml(r.name)}</div>
-              <div class="product-meta">${(r.ingredients||[]).length} ingrediente(s)${r.url ? ` · <a href="${escapeHtml(r.url)}" target="_blank" rel="noopener" style="color:var(--primary);">🔗 receta</a>` : ""}</div>
-            </div>
-            <button class="mini-link" data-act="edit-recipe" data-rid="${r.id}">Editar</button>
-          </div>`).join("")}
-        <div class="sheet-actions" style="margin-top:14px;">
-          <button class="btn btn-secondary" id="r-close">Cerrar</button>
-          <button class="btn btn-primary" id="r-new">Nueva receta</button>
-        </div>
-      </div>
-    </div>`;
-  $("#modalRoot").innerHTML = html;
-  $("#r-close").addEventListener("click", closeSheet);
-  $("#ov").addEventListener("click", e => { if (e.target.id === "ov") closeSheet(); });
-  $("#r-new").addEventListener("click", () => openRecipeEditor(null));
-  $$('[data-act="edit-recipe"]').forEach(b => b.addEventListener("click", () => openRecipeEditor(recipes.find(r => r.id === b.dataset.rid))));
-}
-
 // Editor único de platos/recetas (plan.js): cantidad + unidad por ingrediente
 function openRecipeEditor(recipe, onSaved) { planApi.openRecipeForm(recipe, onSaved); }
-
-// ---------- Sugerencias: qué puedo cocinar con lo que tengo ----------
-function computeRecipeMatches() {
-  const withIng = recipes.filter(r => (r.ingredients || []).length > 0);
-  const scored = withIng.map(r => {
-    const total = r.ingredients.length;
-    const have = r.ingredients.filter(ing => {
-      const p = products.find(x => x.id === ing.productId);
-      return p && p.stock > 0;
-    });
-    const missing = r.ingredients.filter(ing => {
-      const p = products.find(x => x.id === ing.productId);
-      return !(p && p.stock > 0);
-    }).map(ing => ing.name);
-    return { recipe: r, haveCount: have.length, total, missing, pct: have.length / total };
-  });
-  scored.sort((a, b) => b.pct - a.pct || b.total - a.total);
-  return { scored, withoutIngredients: recipes.length - withIng.length };
-}
-
-function openSuggestionsSheet() {
-  const { scored, withoutIngredients } = computeRecipeMatches();
-  const dayLabel = labelFor(selectedDayOffset).dname;
-  const dateStr = dateStrFor(selectedDayOffset);
-
-  const rows = scored.map(s => {
-    const full = s.pct === 1;
-    const badgeColor = full ? "var(--primary)" : s.pct > 0 ? "var(--accent)" : "var(--text-soft)";
-    return `
-      <div class="product-row" style="align-items:flex-start;">
-        <div class="product-info">
-          <div class="product-name">${escapeHtml(s.recipe.name)}</div>
-          <div class="product-meta" style="margin-bottom:4px;">
-            <span class="chip" style="background:${badgeColor};color:white;">${s.haveCount}/${s.total} en casa</span>
-          </div>
-          ${s.missing.length ? `<div style="font-size:12px;color:var(--text-soft);">Falta: ${s.missing.map(escapeHtml).join(", ")}</div>` : ""}
-        </div>
-        <div style="display:flex;flex-direction:column;gap:6px;">
-          <button class="btn btn-secondary" data-act="sug-slot" data-rid="${s.recipe.id}" data-slot="desayuno" style="padding:8px 10px;font-size:12.5px;">Desayuno</button>
-          <button class="btn btn-secondary" data-act="sug-slot" data-rid="${s.recipe.id}" data-slot="comida" style="padding:8px 10px;font-size:12.5px;">Comida</button>
-          <button class="btn btn-secondary" data-act="sug-slot" data-rid="${s.recipe.id}" data-slot="cena" style="padding:8px 10px;font-size:12.5px;">Cena</button>
-        </div>
-      </div>`;
-  }).join("");
-
-  const html = `
-    <div class="overlay" id="ovS">
-      <div class="sheet">
-        <h3>Qué puedo cocinar — ${escapeHtml(dayLabel)}</h3>
-        ${scored.length === 0
-          ? emptyState("💡", "Sin recetas evaluables", "Vincula ingredientes a tus recetas desde \"Gestionar recetas\" para que pueda calcular qué podéis cocinar con lo que tenéis.")
-          : `<div style="font-size:12.5px;color:var(--text-soft);margin-bottom:10px;">Ordenadas de más a menos aprovechamiento de tu despensa actual.</div>${rows}`}
-        ${withoutIngredients > 0 ? `<div style="font-size:11.5px;color:var(--text-soft);margin-top:6px;">${withoutIngredients} receta(s) sin ingredientes vinculados no se muestran aquí.</div>` : ""}
-        <div class="sheet-actions" style="margin-top:14px;">
-          <button class="btn btn-secondary btn-block" id="s-close">Cerrar</button>
-        </div>
-      </div>
-    </div>`;
-  $("#modalRoot").innerHTML = html;
-  $("#s-close").addEventListener("click", closeSheet);
-  $("#ovS").addEventListener("click", e => { if (e.target.id === "ovS") closeSheet(); });
-  $$('[data-act="sug-slot"]').forEach(b => b.addEventListener("click", () => {
-    const r = recipes.find(x => x.id === b.dataset.rid);
-    if (!r) return;
-    const dishes = getDishes(dateStr, b.dataset.slot);
-    dishes.push({ recipeId: r.id, recipeName: r.name });
-    saveDishes(dateStr, b.dataset.slot, dishes);
-    closeSheet();
-  }));
-}
-
-// ---------- Ideas guardadas (enlaces de inspiración: web, Instagram, TikTok, YouTube...) ----------
-function detectSource(url) {
-  const u = url.toLowerCase();
-  if (u.includes("instagram.com")) return { id: "instagram", label: "Instagram", icon: "📸" };
-  if (u.includes("tiktok.com")) return { id: "tiktok", label: "TikTok", icon: "🎵" };
-  if (u.includes("youtube.com") || u.includes("youtu.be")) return { id: "youtube", label: "YouTube", icon: "▶️" };
-  if (u.includes("pinterest.")) return { id: "pinterest", label: "Pinterest", icon: "📌" };
-  return { id: "web", label: "Web", icon: "🌐" };
-}
-
-// Extracción "mejor esfuerzo" de datos schema.org/Recipe en páginas web normales.
-// Nunca funciona con Instagram/TikTok/Pinterest/YouTube (no exponen esos datos ni son accesibles así).
-// Depende de un proxy CORS público gratuito (allorigins.win) que no controlamos: puede fallar sin que sea un bug.
-async function tryExtractRecipe(url) {
-  const src = detectSource(url);
-  if (src.id !== "web") {
-    return { ok: false, reason: "social" };
-  }
-  let html;
-  try {
-    const proxied = "https://api.allorigins.win/raw?url=" + encodeURIComponent(url);
-    const resp = await fetch(proxied, { signal: AbortSignal.timeout(12000) });
-    if (!resp.ok) return { ok: false, reason: "fetch" };
-    html = await resp.text();
-  } catch (e) {
-    return { ok: false, reason: "fetch" };
-  }
-
-  try {
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
-    for (const s of scripts) {
-      let data;
-      try { data = JSON.parse(s.textContent); } catch (e) { continue; }
-      const candidates = Array.isArray(data) ? data : (data["@graph"] || [data]);
-      for (const item of candidates) {
-        const types = Array.isArray(item["@type"]) ? item["@type"] : [item["@type"]];
-        if (types && types.includes("Recipe")) {
-          let ingredients = item.recipeIngredient || item.ingredients || [];
-          if (typeof ingredients === "string") ingredients = [ingredients];
-          return { ok: true, name: item.name || "", ingredients };
-        }
-      }
-    }
-    return { ok: false, reason: "no-schema" };
-  } catch (e) {
-    return { ok: false, reason: "parse" };
-  }
-}
-
-function matchesPantry(insp) {
-  return (insp.tags || []).some(t =>
-    products.some(p => p.stock > 0 && (
-      p.name.toLowerCase().includes(t.toLowerCase()) || t.toLowerCase().includes(p.name.toLowerCase())
-    ))
-  );
-}
-
-let inspirationFilter = "";
-let inspirationOnlyPantry = false;
-
-function openInspirationSheet() {
-  const render = () => {
-    let list = inspirations;
-    if (inspirationFilter.trim()) {
-      const f = inspirationFilter.trim().toLowerCase();
-      list = list.filter(i => i.title.toLowerCase().includes(f) || (i.tags || []).some(t => t.toLowerCase().includes(f)));
-    }
-    if (inspirationOnlyPantry) list = list.filter(matchesPantry);
-
-    const html = `
-      <div class="overlay" id="ovI">
-        <div class="sheet">
-          <h3>Ideas guardadas</h3>
-          <div class="field"><label>Filtrar por alimento (ej. pollo, legumbres…)</label>
-            <input type="text" id="i-filter" value="${escapeHtml(inspirationFilter)}" placeholder="Escribe un alimento">
-          </div>
-          <div class="check-field"><input type="checkbox" id="i-onlypantry" ${inspirationOnlyPantry?"checked":""}><label for="i-onlypantry" style="margin:0;">Solo con alimentos que tengo en casa ahora</label></div>
-          <div id="iList">
-            ${list.length === 0
-              ? `<p style="font-size:13px;color:var(--text-soft);">${inspirations.length === 0 ? "Aún no has guardado ninguna idea." : "Nada coincide con ese filtro."}</p>`
-              : list.map(i => {
-                  const src = detectSource(i.url);
-                  return `
-                  <div class="product-row" style="align-items:flex-start;">
-                    <div class="product-info">
-                      <div class="product-name">${src.icon} ${escapeHtml(i.title || i.url)}</div>
-                      <div class="product-meta" style="flex-wrap:wrap;gap:4px;">
-                        ${(i.tags||[]).map(t => `<span class="chip">${escapeHtml(t)}</span>`).join("")}
-                        ${matchesPantry(i) ? `<span class="chip" style="background:var(--primary);color:white;">con lo que tienes</span>` : ""}
-                      </div>
-                      ${(i.extractedIngredients||[]).length ? `<div style="font-size:11.5px;color:var(--text-soft);margin-top:4px;">${(i.extractedIngredients||[]).slice(0,5).map(escapeHtml).join(", ")}${i.extractedIngredients.length>5?"…":""}</div>` : ""}
-                    </div>
-                    <div style="display:flex;flex-direction:column;gap:6px;">
-                      <a href="${escapeHtml(i.url)}" target="_blank" rel="noopener" class="btn btn-secondary" style="padding:8px 10px;font-size:12.5px;text-decoration:none;text-align:center;">Abrir</a>
-                      <button class="btn btn-secondary" data-act="use-insp" data-id="${i.id}" style="padding:8px 10px;font-size:12.5px;">Usar receta</button>
-                      <button class="mini-link" data-act="del-insp" data-id="${i.id}" style="color:var(--danger);font-size:12px;">Eliminar</button>
-                    </div>
-                  </div>`;
-                }).join("")}
-          </div>
-          <button class="mini-link" id="i-addNew" style="margin-top:6px;">+ Guardar un enlace nuevo</button>
-          <div class="sheet-actions" style="margin-top:14px;">
-            <button class="btn btn-secondary btn-block" id="i-close">Cerrar</button>
-          </div>
-        </div>
-      </div>`;
-    $("#modalRoot").innerHTML = html;
-    $("#i-close").addEventListener("click", closeSheet);
-    $("#ovI").addEventListener("click", e => { if (e.target.id === "ovI") closeSheet(); });
-    $("#i-filter").addEventListener("input", e => { inspirationFilter = e.target.value; render(); });
-    $("#i-onlypantry").addEventListener("change", e => { inspirationOnlyPantry = e.target.checked; render(); });
-    $("#i-addNew").addEventListener("click", openAddInspirationSheet);
-    $$('[data-act="use-insp"]').forEach(b => b.addEventListener("click", () => {
-      const insp = inspirations.find(x => x.id === b.dataset.id);
-      if (!insp) return;
-      const notes = (insp.extractedIngredients||[]).length ? "Ingredientes (sin vincular a inventario):\n" + insp.extractedIngredients.join("\n") : "";
-      openRecipeEditor({ name: insp.title, url: insp.url, ingredients: [], notes });
-    }));
-    $$('[data-act="del-insp"]').forEach(b => b.addEventListener("click", () => {
-      const insp = inspirations.find(x => x.id === b.dataset.id);
-      openConfirm("Eliminar idea", `¿Eliminar "${insp?.title || insp?.url}"?`, "Eliminar", () => {
-        deleteInspiration(b.dataset.id);
-        closeSheet();
-        openInspirationSheet();
-      }, true);
-    }));
-  };
-  render();
-}
-
-function openAddInspirationSheet() {
-  let extracted = { ingredients: [] };
-  let statusMsg = "";
-
-  const render = () => {
-    const html = `
-      <div class="overlay" id="ovA">
-        <div class="sheet">
-          <h3>Guardar un enlace</h3>
-          <div class="field"><label>Enlace (web, Instagram, TikTok, YouTube…)</label>
-            <input type="text" id="a-url" placeholder="https://..." value="${escapeHtml($("#a-url")?.value || "")}">
-          </div>
-          <button class="btn btn-secondary btn-block" id="a-extract" style="margin-bottom:14px;">🔍 Intentar rellenar automáticamente</button>
-          ${statusMsg ? `<div class="tip" style="margin-bottom:14px;">${statusMsg}</div>` : ""}
-          <div class="field"><label>Título (para reconocerlo luego)</label>
-            <input type="text" id="a-title" placeholder="Ej. Pollo al curry" value="${escapeHtml($("#a-title")?.value || "")}">
-          </div>
-          <div class="field"><label>Alimentos que lleva (separados por comas)</label>
-            <input type="text" id="a-tags" placeholder="pollo, arroz, curry" value="${escapeHtml($("#a-tags")?.value || "")}">
-          </div>
-          ${extracted.ingredients.length ? `
-            <div class="tip"><b>Ingredientes detectados en la web:</b><br>${extracted.ingredients.map(escapeHtml).join(", ")}</div>
-          ` : ""}
-          <div class="sheet-actions">
-            <button class="btn btn-secondary" id="a-cancel">Cancelar</button>
-            <button class="btn btn-primary" id="a-save">Guardar</button>
-          </div>
-        </div>
-      </div>`;
-    $("#modalRoot").innerHTML = html;
-    $("#a-cancel").addEventListener("click", () => openInspirationSheet());
-    $("#ovA").addEventListener("click", e => { if (e.target.id === "ovA") openInspirationSheet(); });
-
-    $("#a-extract").addEventListener("click", async () => {
-      const url = $("#a-url").value.trim();
-      if (!url) { $("#a-url").focus(); return; }
-      $("#a-extract").textContent = "Buscando…";
-      $("#a-extract").disabled = true;
-      const result = await tryExtractRecipe(url);
-      if (result.ok) {
-        if (result.name) $("#a-title").value = result.name;
-        if (result.ingredients.length) {
-          extracted = { ingredients: result.ingredients };
-          const short = result.ingredients.slice(0, 6).map(i => i.split(",")[0].trim().toLowerCase());
-          $("#a-tags").value = Array.from(new Set(short)).join(", ");
-        }
-        statusMsg = "✅ Encontrado y rellenado. Revisa que tenga sentido antes de guardar.";
-      } else {
-        const messages = {
-          social: "⚠️ Esta red social no permite extracción automática — rellena el título y las etiquetas a mano.",
-          fetch: "⚠️ No he podido acceder a la página (puede que el servicio intermediario esté caído). Rellena a mano.",
-          "no-schema": "⚠️ Esta web no incluye la receta en un formato que pueda leer automáticamente. Rellena a mano.",
-          parse: "⚠️ La página respondió pero no he podido interpretarla. Rellena a mano."
-        };
-        statusMsg = messages[result.reason] || messages.fetch;
-      }
-      render();
-    });
-
-    $("#a-save").addEventListener("click", async () => {
-      const url = $("#a-url").value.trim();
-      if (!url) { $("#a-url").focus(); return; }
-      const title = $("#a-title").value.trim() || url;
-      const tags = $("#a-tags").value.split(",").map(t => t.trim()).filter(Boolean);
-      await addInspiration({ url, title, tags, source: detectSource(url).id, extractedIngredients: extracted.ingredients });
-      openInspirationSheet();
-    });
-  };
-  render();
-}
 
 // ==================================================================
 // RENDER: COMPRA
@@ -2020,8 +1702,7 @@ $("#btnExportBackup").addEventListener("click", () => {
     products,
     recipes,
     menu: menuByDate,
-    history,
-    inspirations
+    history
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);

@@ -13,6 +13,7 @@ export const PLAN_SLOTS = [
 ];
 
 const planRef = doc(db, "state", "plan");
+const portionsRef = doc(db, "state", "portions"); // raciones: { tomas, bea } (1 = ración base de la receta)
 const COUNT_UNITS = ["ud", "bolsa", "bote", "paquete"];
 // Unidades que se pueden elegir al editar un ingrediente. f = equivalencia en g/ml (cda, cdta y taza son aproximadas).
 const QUNITS = [
@@ -74,6 +75,10 @@ export function initPlan(ctx) {
   let plan = null;
 
   onSnapshot(planRef, snap => { plan = snap.exists() ? snap.data() : null; ctx.onPlanChange?.(); });
+  const factor = v => { const n = Number(String(v).replace(",", ".")); return isFinite(n) && n >= 0 ? n : 1; };
+  let portions = { tomas: 1, bea: 1 };
+  const pTotal = () => portions.tomas + portions.bea;
+  onSnapshot(portionsRef, snap => { if (snap.exists()) { const d = snap.data(); portions = { tomas: factor(d.tomas ?? 1), bea: factor(d.bea ?? 1) }; } ctx.onPlanChange?.(); });
 
   const recipeById = id => ctx.getRecipes().find(r => r.id === id);
   const productById = id => ctx.getProducts().find(p => p.id === id);
@@ -243,8 +248,10 @@ export function initPlan(ctx) {
   // ---------- Pantallas a pantalla completa (estilo DietoPro) ----------
   const stripNum = t => String(t).replace(/^\s*\d+[.)]\s*/, "");
   const stepsOf = r => (r.notes || "").split("\n").map(stripNum).map(s => s.trim()).filter(Boolean);
-  const gramsLabel = i => i.qty != null && i.qty !== "" && i.qunit ? `${fmtNum(i.qty)} ${QMAP[i.qunit]?.short || i.qunit}`
-    : i.grams != null ? `${fmtNum(i.grams)} g` : (i.amount != null ? `${fmtNum(i.amount)} ${i.unit || ""}`.trim() : "");
+  const nice = n => fmtNum(Math.round(n * 10) / 10);
+  const gramsLabel = (i, f = 1) => i.qty != null && i.qty !== "" && i.qunit ? `${nice(i.qty * f)} ${QMAP[i.qunit]?.short || i.qunit}`
+    : i.grams != null ? `${nice(i.grams * f)} g` : (i.amount != null ? `${nice(i.amount * f)} ${i.unit || ""}`.trim() : "");
+  const hasQty = i => (i.qty != null && i.qty !== "" && i.qunit) || i.grams != null || i.amount != null;
 
   function openScreen({ title, body, footer, onBack, menu }) {
     $("#modalRoot").innerHTML = `
@@ -278,8 +285,8 @@ export function initPlan(ctx) {
     const curTab = hasPrep ? tab : "ing";
     const row = (i, extra) => `
       <div class="plan-ing">
-        <div class="plan-ing-name">${escapeHtml(i.name)}${i.measure ? `<small>${escapeHtml(i.measure)}</small>` : ""}${extra ? `<small>${extra}</small>` : ""}</div>
-        <div class="plan-ing-g">${gramsLabel(i)}</div>
+        <div class="plan-ing-name">${escapeHtml(i.name)}${i.measure && pTotal() === 1 ? `<small>${escapeHtml(i.measure)}</small>` : ""}${extra ? `<small>${extra}</small>` : ""}</div>
+        <div class="plan-ing-g">${gramsLabel(i, pTotal())}${hasQty(i) && portions.tomas > 0 && portions.bea > 0 ? `<small>Tomás ${gramsLabel(i, portions.tomas)} · Bea ${gramsLabel(i, portions.bea)}</small>` : ""}</div>
       </div>`;
     let content;
     if (curTab === "ing") {
@@ -288,7 +295,8 @@ export function initPlan(ctx) {
         let stock = "";
         if (p && i.amount != null && !i.unmeasured) {
           const have = Number(p.stock) || 0;
-          stock = have >= i.amount ? `<span class="plan-ok">✓ tienes ${fmtNum(have)} ${unitOf(p).short}</span>` : `<span class="plan-low">te faltan ${fmtNum(Math.round((i.amount - have) * 100) / 100)} ${unitOf(p).short}</span>`;
+          const need = i.amount * pTotal();
+          stock = have >= need ? `<span class="plan-ok">✓ tienes ${fmtNum(have)} ${unitOf(p).short}</span>` : `<span class="plan-low">te faltan ${fmtNum(Math.round((need - have) * 100) / 100)} ${unitOf(p).short}</span>`;
         }
         return row(i, stock);
       }).join("") + (r.pending || []).map(i => row(i, "se añade al inventario al usarlo")).join("") + (r.extras || []).map(i => row(i, "no se mide")).join("");
@@ -306,9 +314,10 @@ export function initPlan(ctx) {
       <div class="plan-card2">
         <h2 class="plan-h">${escapeHtml(r.name)}</h2>
         <div class="plan-chips2">
-          <span class="plan-chip2">${ICON_PERSON}Para 1 persona</span>
+          <button class="plan-chip2 plan-chip-btn" id="pd-portions" title="Cambiar raciones">${ICON_PERSON}Tomás + Bea</button>
           ${r.minutes ? `<span class="plan-chip2">${ICON_CLOCK}${fmtNum(r.minutes)} min</span>` : ""}
         </div>
+        ${/^https?:\/\//i.test(r.url || "") ? `<a class="plan-link" href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">🔗 Ver receta original</a>` : ""}
         ${hasPrep ? `<div class="plan-tabs"><button data-tab="ing" class="${curTab === "ing" ? "on" : ""}">Ingredientes</button><button data-tab="prep" class="${curTab === "prep" ? "on" : ""}">Preparación</button></div>` : `<div style="height:6px"></div>`}
         <div class="plan-tabbody">${content}</div>
       </div>
@@ -325,6 +334,7 @@ export function initPlan(ctx) {
     });
     $$("#ovPS .plan-tabs button").forEach(b => b.addEventListener("click", () => again({ tab: b.dataset.tab })));
     $("#pd-photo").addEventListener("click", () => $("#pd-file").click());
+    $("#pd-portions")?.addEventListener("click", () => showPortions(() => showDish({ id, slot, idx, mode, tab: curTab, from, t, ret, locked })));
     $("#pd-file").addEventListener("change", async e => {
       const file = e.target.files[0]; if (!file) return;
       const btn = $("#pd-photo"); btn.disabled = true; btn.textContent = "Subiendo…";
@@ -416,23 +426,24 @@ export function initPlan(ctx) {
         <div class="plan-edit-hint">${escapeHtml(hintFor(x))}</div>
       </div>`;
     const canDelete = !creating && r.source !== "dieta";
+    const hasUrl = !!sa || r.source !== "dieta" || !!r.url; // recetas propias: siempre se puede guardar el enlace
     const body = () => `
       <div class="plan-card2">
         <label class="plan-edit-lbl">Nombre del plato</label>
         <input type="text" id="pe-title" class="plan-edit-in" value="${escapeHtml(meta.name)}" placeholder="Nombre">
         <label class="plan-edit-lbl">Tiempo (minutos)</label>
         <input type="number" id="pe-min" class="plan-edit-in" inputmode="numeric" min="0" value="${meta.minutes}" placeholder="Opcional">
-        <label class="plan-edit-lbl">Ingredientes <small>(por 1 persona)</small></label>
+        <label class="plan-edit-lbl">Ingredientes <small>(ración base de 1 persona)</small></label>
         <div id="pe-rows">${rows.map(rowHtml).join("")}</div>
         <button class="btn btn-secondary" id="pe-add" style="margin:10px 0 4px;">+ Añadir ingrediente</button>
         <label class="plan-edit-lbl">Preparación <small>(un paso por línea)</small></label>
         <textarea id="pe-steps" class="plan-edit-in" rows="${creating ? 5 : 8}">${escapeHtml(meta.steps)}</textarea>
         <label class="plan-edit-lbl">Nota (opcional)</label>
         <textarea id="pe-tip" class="plan-edit-in" rows="2">${escapeHtml(meta.tip)}</textarea>
-        ${sa || meta.url ? `<label class="plan-edit-lbl">Enlace a la receta (opcional)</label><input type="text" id="pe-url" class="plan-edit-in" value="${escapeHtml(meta.url)}" placeholder="https://…">` : ""}
+        ${hasUrl ? `<label class="plan-edit-lbl">Enlace a la receta (opcional)</label><input type="text" id="pe-url" class="plan-edit-in" value="${escapeHtml(meta.url)}" placeholder="https://…">` : ""}
         ${canDelete ? `<button class="btn btn-danger" id="pe-delete" style="margin-top:22px;width:100%;">Eliminar este plato</button>` : ""}
       </div>`;
-    const back = sa ? closeSheet : () => showDish({ ...args, id: id0 });
+    const back = sa ? (sa.onBack || closeSheet) : () => showDish({ ...args, id: id0 });
     const grab = () => { // vuelca los campos del DOM a los datos
       meta.name = $("#pe-title").value; meta.minutes = $("#pe-min").value; meta.steps = $("#pe-steps").value; meta.tip = $("#pe-tip").value;
       if ($("#pe-url")) meta.url = $("#pe-url").value;
@@ -469,7 +480,7 @@ export function initPlan(ctx) {
       if (focusLast) { const all = $$("#ovPS .pe-name"); all[all.length - 1]?.focus(); $("#ps-scroll").scrollTop = $("#ps-scroll").scrollHeight; }
       $("#pe-delete")?.addEventListener("click", () => ctx.openConfirm("Eliminar plato", `¿Eliminar "${r.name}"? Los días del menú que lo usan quedarán vacíos.`, "Eliminar", async () => {
         await withTimeout(Promise.all([ctx.deleteRecipe(id0), deleteDoc(doc(db, "images", id0))]));
-        closeSheet(); sa?.onSaved?.(null, null);
+        if (sa) { closeSheet(); sa.onSaved?.(null, null); } else if (args.ret) args.ret(); else closeSheet();
       }, true));
       $("#pe-save").addEventListener("click", async e => {
         grab();
@@ -502,9 +513,9 @@ export function initPlan(ctx) {
         }
         const steps = meta.steps.split("\n").map(s => stripNum(s).trim()).filter(Boolean);
         const data = { name: meta.name.trim(), minutes: meta.minutes === "" ? null : Number(meta.minutes), notes: steps.join("\n"), tip: meta.tip.trim(), ingredients, pending, extras, updatedAt: Date.now() };
-        if (sa) data.url = meta.url.trim();
+        if (hasUrl) { const u = meta.url.trim(); data.url = u && !/^https?:\/\//i.test(u) ? "https://" + u : u; }
         let newId = id0;
-        if (creating) { newId = "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); Object.assign(data, { url: (meta.url || "").trim(), source: "propia" }); }
+        if (creating) { newId = "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); Object.assign(data, { source: "propia" }); }
         await withTimeout(setDoc(doc(db, "recipes", newId), data, { merge: true }));
         await new Promise(res => setTimeout(res, 60));
         if (sa) { closeSheet(); sa.onSaved?.(newId, data.name); } else back();
@@ -577,7 +588,7 @@ export function initPlan(ctx) {
       title: "Elegir otro plato",
       body: `
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar platos y recetas" value="${escapeHtml(q)}" autocomplete="off">
-        ${t.dateStr ? `<div class="plan-pills"><button class="plan-pill" data-more="new">✨ Receta nueva</button><button class="plan-pill" data-more="free">✏️ Apunte rápido</button><button class="plan-pill" data-more="suggest">💡 Qué puedo cocinar</button><button class="plan-pill" data-more="inspiration">💭 Inspiración</button></div>` : ""}
+        ${t.dateStr ? `<div class="plan-pills"><button class="plan-pill" data-more="new">✨ Receta nueva</button><button class="plan-pill" data-more="free">✏️ Apunte rápido</button></div>` : ""}
         <div class="plan-note" id="sw-note">${note}</div>
         <div class="plan-list" id="sw-list">${rows()}</div>`,
       onBack: back
@@ -593,6 +604,58 @@ export function initPlan(ctx) {
     });
     bind();
     if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
+  }
+
+  // ---------- Raciones: cuánto come cada uno respecto a la ración base de la receta ----------
+  function showPortions(onDone) {
+    $("#modalRoot").innerHTML = `
+      <div class="overlay" id="ovPT"><div class="sheet plan-sheet">
+        <h3 class="plan-title">Raciones</h3>
+        <p class="plan-soft">1 = la ración base de la receta (en los platos de la nutricionista, la suya). Si Bea come, por ejemplo, un 80 %, pon 0,8. Con 0 esa persona no cuenta.</p>
+        <div class="field-row">
+          <div class="field"><label>Tomás ×</label><input type="number" id="pt-t" inputmode="decimal" min="0" step="0.05" value="${portions.tomas}"></div>
+          <div class="field"><label>Bea ×</label><input type="number" id="pt-b" inputmode="decimal" min="0" step="0.05" value="${portions.bea}"></div>
+        </div>
+        <p class="plan-soft" id="pt-note">Se aplica a las cantidades que ves, a la compra y a lo que se descuenta del inventario.</p>
+        <div class="sheet-actions" style="margin-top:12px;"><button class="btn btn-secondary" id="pt-cancel">Cancelar</button><button class="btn btn-primary" id="pt-ok">Guardar</button></div>
+      </div></div>`;
+    const done = () => { closeSheet(); onDone?.(); };
+    $("#pt-cancel").addEventListener("click", done);
+    $("#ovPT").addEventListener("click", e => { if (e.target.id === "ovPT") done(); });
+    $("#pt-ok").addEventListener("click", async () => {
+      const t = factor($("#pt-t").value), b = factor($("#pt-b").value);
+      if (t + b <= 0) { $("#pt-note").textContent = "Al menos una de las dos raciones debe ser mayor que 0."; return; }
+      portions = { tomas: t, bea: b };
+      try { await Promise.race([setDoc(portionsRef, { tomas: t, bea: b }, { merge: true }), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 2500))]); } catch (e) { /* queda en la cola offline de Firestore */ }
+      done();
+    });
+  }
+
+  // ---------- Mis recetas: recetas propias (lo que encuentras fuera: Instagram, webs… con su enlace) ----------
+  function showMyRecipes(state = {}) {
+    let q = state.q || "";
+    const own = () => ctx.getRecipes().filter(r => r.source !== "dieta");
+    const mine = () => own().filter(r => !q || norm(r.name).includes(norm(q))).sort((a, b) => a.name.localeCompare(b.name, "es"));
+    const rows = () => mine().map(r => `
+      <button class="plan-opt" data-id="${r.id}">
+        ${thumbHtml(r)}
+        <span class="plan-dish-name">${escapeHtml(r.name)}<small>${[r.minutes ? r.minutes + " min" : "", r.url ? "🔗 con enlace" : "", ((r.ingredients || []).length || (r.pending || []).length) ? "" : "sin ingredientes"].filter(Boolean).join(" · ")}</small></span>
+        <span class="plan-chev">›</span>
+      </button>`).join("") || `<div class="plan-none">${own().length ? "Sin coincidencias." : "Aún no tienes recetas propias. Cuando encuentres una (Instagram, una web…), añádela aquí con su enlace y sus ingredientes."}</div>`;
+    openScreen({
+      title: "Mis recetas",
+      body: `
+        ${own().length > 5 ? `<input type="text" id="mr-q" class="plan-search" placeholder="Buscar en mis recetas" value="${escapeHtml(q)}" autocomplete="off">` : ""}
+        <div class="plan-note">Aquí van las recetas que no son de tu nutricionista. Puedes usarlas en cualquier día desde «Cambiar plato → Elegir otro plato» o «Añadir plato».</div>
+        <div class="plan-list" id="mr-list">${rows()}</div>`,
+      footer: `<button class="plan-cta" id="mr-new">+ Nueva receta</button>`,
+      onBack: closeSheet
+    });
+    const bind = () => $$("#mr-list .plan-opt").forEach(b => b.addEventListener("click", () =>
+      showDish({ id: b.dataset.id, mode: "plan", locked: true, ret: () => showMyRecipes({ q }) })));
+    $("#mr-q")?.addEventListener("input", e => { q = e.target.value; $("#mr-list").innerHTML = rows(); bind(); });
+    $("#mr-new").addEventListener("click", () => showEdit({ standalone: { recipe: null, onSaved: () => showMyRecipes({}), onBack: () => showMyRecipes({ q }) } }));
+    bind();
   }
 
   // AÑADIR PLATO (hueco o plato extra): lista completa.
@@ -636,7 +699,7 @@ export function initPlan(ctx) {
       body: `
         <h3 class="plan-h2">${idx != null ? "Selecciona el nuevo plato" : "Elige un plato"}</h3>
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar platos" value="${escapeHtml(q)}" autocomplete="off">
-        ${t.dateStr && idx == null ? `<div class="plan-pills"><button class="plan-pill" data-more="new">✨ Receta nueva</button><button class="plan-pill" data-more="free">✏️ Apunte rápido</button><button class="plan-pill" data-more="suggest">💡 Qué puedo cocinar</button><button class="plan-pill" data-more="inspiration">💭 Inspiración</button></div>` : ""}
+        ${t.dateStr && idx == null ? `<div class="plan-pills"><button class="plan-pill" data-more="new">✨ Receta nueva</button><button class="plan-pill" data-more="free">✏️ Apunte rápido</button></div>` : ""}
         <div class="plan-note" id="sw-note">${note}</div>
         <div class="plan-list" id="sw-list">${rows()}</div>`,
       onBack: idx != null ? () => showDish({ id: cur, slot, idx, mode: "plan", t, ret }) : (ret || closeSheet)
@@ -750,13 +813,12 @@ export function initPlan(ctx) {
 
   // ---------- Compra del plan ----------
   async function openShopSheet(onlyIds, title = "Compra del plan") {
-    let persons = 1;
-    let days = new Set(plan.days.map(d => d.day));
+    let days = new Set((plan?.days || []).map(d => d.day)); // sin plan cargado (solo recetas propias) no debe fallar
     let sel = null;
-    await materialize(onlyIds || plan.days.flatMap(d => Object.values(d.slots || {}).flat()));
+    await materialize(onlyIds || (plan?.days || []).flatMap(d => Object.values(d.slots || {}).flat()));
     const idsFor = () => onlyIds || [...days].flatMap(n => Object.values(dayData(n)?.slots || {}).flat());
     const draw = () => {
-      const { need, loose } = needsFor(idsFor(), persons);
+      const { need, loose } = needsFor(idsFor(), pTotal());
       const products = ctx.getProducts();
       const rows = Object.entries(need).map(([pid, n]) => {
         const p = products.find(x => x.id === pid); if (!p) return null;
@@ -768,8 +830,8 @@ export function initPlan(ctx) {
       $("#modalRoot").innerHTML = `
         <div class="overlay" id="ovSH"><div class="sheet plan-sheet">
           <h3 class="plan-title">${escapeHtml(title)}</h3>
-          ${onlyIds ? "" : `<div class="plan-chips small">${plan.days.map(d => `<button class="plan-chip ${days.has(d.day) ? "active" : ""}" data-d="${d.day}">Día ${d.day}</button>`).join("")}</div>`}
-          <div class="field-row"><div class="field"><label>Personas</label><input type="number" id="sh-p" min="1" step="1" value="${persons}"></div></div>
+          ${onlyIds ? "" : `<div class="plan-chips small">${(plan?.days || []).map(d => `<button class="plan-chip ${days.has(d.day) ? "active" : ""}" data-d="${d.day}">Día ${d.day}</button>`).join("")}</div>`}
+          <p class="plan-soft" style="margin:4px 0 10px;">Cantidades para Tomás (×${fmtNum(portions.tomas)}) y Bea (×${fmtNum(portions.bea)}). <a href="#" id="sh-port">Cambiar raciones</a></p>
           ${rows.map(r => `
             <label class="plan-shop-row">
               <input type="checkbox" data-pid="${r.p.id}" ${sel.has(r.p.id) ? "checked" : ""}>
@@ -781,7 +843,7 @@ export function initPlan(ctx) {
         </div></div>`;
       $("#ovSH").addEventListener("click", e => { if (e.target.id === "ovSH") closeSheet(); });
       $("#sh-cancel").addEventListener("click", closeSheet);
-      $("#sh-p").addEventListener("change", e => { persons = Math.max(1, Number(e.target.value) || 1); sel = null; draw(); });
+      $("#sh-port").addEventListener("click", e => { e.preventDefault(); showPortions(() => { sel = null; draw(); }); });
       $$("#ovSH .plan-chips.small .plan-chip").forEach(b => b.addEventListener("click", () => { const n = Number(b.dataset.d); days.has(n) ? days.delete(n) : days.add(n); sel = null; draw(); }));
       $$("#ovSH .plan-shop-row input").forEach(c => c.addEventListener("change", () => { c.checked ? sel.add(c.dataset.pid) : sel.delete(c.dataset.pid); }));
       $("#sh-ok").addEventListener("click", async () => {
@@ -972,6 +1034,9 @@ export function initPlan(ctx) {
     openDish: (dateStr, slot, idx, locked) => showDish({ id: ctx.getDishes(dateStr, slot)[idx]?.recipeId, slot, idx, mode: "plan", t: { dateStr }, locked }),
     openAdd: (dateStr, slot) => showSwap({ dateStr }, slot, null, {}),
     openRecipeForm: (recipe, onSaved) => showEdit({ standalone: { recipe, onSaved } }),
+    openMyRecipes: () => showMyRecipes(),
+    openPortions: () => showPortions(),
+    getPortions: () => ({ ...portions, total: pTotal() }),
     timeOf: slot => plan?.times?.[slot] || "",
     hasPlan: () => !!(plan && (plan.days || []).length)
   };
