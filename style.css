@@ -1155,3 +1155,32 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
 .plan-pill.fav-chip.on { background: #F5B301; color: #fff; }
 .plan-pill.fav-chip b { font-weight: 800; margin-left: 2px; }
 .plan-chip2.fav-big.on { background: #FFF3CC; color: #8A6100; }
+
+/* v3.7 — selectores en una sola fila y listas de tarjetas */
+.plan-toolbar { display: flex; flex-wrap: nowrap; gap: 8px; margin: 0 0 12px; padding: 2px 1px 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.plan-toolbar::-webkit-scrollbar { display: none; }
+.tb-chip { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; border: 0; background: #fff; color: var(--plan); font: inherit; font-weight: 700; font-size: 13.5px; padding: 9px 13px; border-radius: 999px; box-shadow: var(--shadow); cursor: pointer; white-space: nowrap; -webkit-tap-highlight-color: transparent; }
+.tb-chip .tb-ico { font-size: 16px; line-height: 1; }
+.tb-chip.fav-chip { color: #8A6100; }
+.tb-chip.fav-chip .tb-ico { font-size: 19px; color: #F5B301; }
+.tb-chip.fav-chip b { font-weight: 800; }
+.tb-chip.fav-chip.on { background: #F5B301; color: #fff; }
+.tb-chip.fav-chip.on .tb-ico { color: #fff; }
+.plan-cap { font-size: 12.5px; color: #7B8A91; margin: 0 2px 10px; }
+#sw-list { background: transparent; box-shadow: none; overflow: visible; display: flex; flex-direction: column; gap: 10px; }
+#sw-list .plan-opt { background: #fff; border: 0; border-radius: 20px; box-shadow: var(--shadow); padding: 10px 8px 10px 10px; gap: 14px; }
+#sw-list .plan-thumb { flex: 0 0 68px; height: 68px; border-radius: 16px; }
+#sw-list .plan-dish-name { font-weight: 600; }
+#sw-list .plan-chev { display: none; }
+#sw-list .plan-fav { font-size: 27px; padding: 12px 8px; }
+#sw-list .plan-sec-h { padding: 6px 4px 0; }
+.plan-toolbar { gap: 6px; }
+.tb-chip { gap: 4px; padding: 8px 10px; font-size: 13px; }
+.tb-chip .tb-ico { font-size: 15px; }
+.tb-chip.fav-chip .tb-ico { font-size: 18px; }
+#sw-list .plan-thumb { flex: 0 0 60px; height: 60px; border-radius: 14px; }
+#sw-list .plan-opt { gap: 12px; padding: 9px 4px 9px 9px; }
+#sw-list .plan-dish-name { font-size: 15px; line-height: 1.25; }
+#sw-list .plan-fav { padding: 12px 8px 12px 4px; }
+.plan-toolbar { gap: 5px; }
+.tb-chip { padding: 8px 9px; font-size: 12.5px; gap: 3px; }

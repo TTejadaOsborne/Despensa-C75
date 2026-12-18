@@ -85,6 +85,7 @@ export function initPlan(ctx) {
   let favHook = null;
   const favStar = r => `<span class="plan-fav ${r.fav ? "on" : ""}" data-fav="${r.id}" role="button" aria-label="Favorito">${r.fav ? "★" : "☆"}</span>`;
   const favCount = ids => ids.reduce((n, id) => n + (recipeById(id)?.fav ? 1 : 0), 0);
+  const setFavChip = on => { const b = $("#sw-fav"); if (!b) return; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.querySelector(".tb-ico").textContent = on ? "★" : "☆"; };
   function toggleFav(id) {
     const r = recipeById(id); if (!r) return null;
     r.fav = !r.fav; // optimista; el snapshot de Firestore lo confirma
@@ -92,7 +93,11 @@ export function initPlan(ctx) {
     favHook?.();
     return r.fav;
   }
-  const favChip = (on, n) => `<div class="plan-filters"><button class="plan-pill fav-chip ${on ? "on" : ""}" id="sw-fav">⭐ Favoritos <b id="sw-favn">${n}</b></button></div>`;
+  // Barra superior única: ⭐ (n) filtra favoritos; a su lado, los atajos (solo en las pantallas de cambio de plato).
+  const topBar = (t, on, n, actions = true) => `<div class="plan-toolbar">
+    <button class="tb-chip fav-chip ${on ? "on" : ""}" id="sw-fav" aria-label="Solo favoritos" aria-pressed="${on}"><span class="tb-ico">${on ? "★" : "☆"}</span><span class="tb-n">(<b id="sw-favn">${n}</b>)</span></button>
+    ${actions ? `${t.dateStr ? `<button class="tb-chip" data-more="new"><span class="tb-ico">✨</span>Nueva</button><button class="tb-chip" data-more="free"><span class="tb-ico">✏️</span>Apunte</button>` : ""}<button class="tb-chip" id="sw-mine"><span class="tb-ico">📖</span>Mis recetas</button>` : ""}
+  </div>`;
   const productById = id => ctx.getProducts().find(p => p.id === id);
   const savePlan = patch => setDoc(planRef, patch, { merge: true });
 
@@ -584,11 +589,8 @@ export function initPlan(ctx) {
     openScreen({
       title: "Cambiar plato",
       body: `
-        <h3 class="plan-h2">Alternativas de tu nutricionista</h3>
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar entre las ${ids.length} alternativas" value="${escapeHtml(q)}" autocomplete="off">
-        ${favChip(fav, favCount(ids))}
-        ${topPills(t)}
-        <div class="plan-note">Las ${ids.length} alternativas que propone el plan para esta ${(PLAN_SLOTS.find(s => s.id === slot)?.label || "comida").toLowerCase()}.</div>
+        ${topBar(t, fav, favCount(ids))}
         <div class="plan-list" id="sw-list">${rows()}</div>`,
       footer: `<button class="plan-cta soft" id="sw-other">Elegir otro plato del plan</button>`,
       onBack: () => showDish({ id: cur, slot, idx, mode: "plan", t, ret })
@@ -600,13 +602,12 @@ export function initPlan(ctx) {
     $("#sw-q").addEventListener("input", e => { q = e.target.value; $("#sw-list").innerHTML = rows(); bind(); });
     bindPills(t, slot, idx, ret, { back: "alts" });
     favHook = () => { $("#sw-favn").textContent = favCount(ids); };
-    $("#sw-fav").addEventListener("click", () => { fav = !fav; $("#sw-fav").classList.toggle("on", fav); $("#sw-list").innerHTML = rows(); bind(); });
+    $("#sw-fav").addEventListener("click", () => { fav = !fav; setFavChip(fav); $("#sw-list").innerHTML = rows(); bind(); });
     $("#sw-other").addEventListener("click", () => showOther(t, slot, idx, {}, ret));
     bind();
     if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
   }
 
-  const topPills = t => `<div class="plan-pills">${t.dateStr ? `<button class="plan-pill" data-more="new">✨ Receta nueva</button><button class="plan-pill" data-more="free">✏️ Apunte rápido</button>` : ""}<button class="plan-pill" id="sw-mine">📖 Mis recetas</button></div>`;
   function bindPills(t, slot, idx, ret, backState) {
     $$("#ovPS [data-more]").forEach(b => b.addEventListener("click", () => { closeSheet(); ctx.addFlow(b.dataset.more, t.dateStr, slot, idx); })); // sustituye este plato
     $("#sw-mine")?.addEventListener("click", () => showMine(t, slot, idx, { ...backState }, ret));
@@ -623,7 +624,7 @@ export function initPlan(ctx) {
       title: "Mis recetas",
       body: `
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar en mis recetas" value="${escapeHtml(q)}" autocomplete="off">
-        ${favChip(fav, mineFavs())}
+        ${topBar(t, fav, mineFavs(), false)}
         <div class="plan-list" id="sw-list">${rows()}</div>`,
       onBack: () => state.back === "other" ? showOther(t, slot, idx, { noAlts: state.noAlts }, ret) : showAlts(t, slot, idx, {}, ret)
     });
@@ -633,7 +634,7 @@ export function initPlan(ctx) {
     }));
     $("#sw-q").addEventListener("input", e => { q = e.target.value; $("#sw-list").innerHTML = rows(); bind(); });
     favHook = () => { $("#sw-favn").textContent = mineFavs(); };
-    $("#sw-fav").addEventListener("click", () => { fav = !fav; $("#sw-fav").classList.toggle("on", fav); $("#sw-list").innerHTML = rows(); bind(); });
+    $("#sw-fav").addEventListener("click", () => { fav = !fav; setFavChip(fav); $("#sw-list").innerHTML = rows(); bind(); });
     bind();
     if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
   }
@@ -660,9 +661,8 @@ export function initPlan(ctx) {
       title: "Elegir otro plato",
       body: `
         <input type="text" id="sw-q" class="plan-search" placeholder="Buscar platos del plan" value="${escapeHtml(q)}" autocomplete="off">
-        ${favChip(fav, otherFavs())}
-        ${topPills(t)}
-        <div class="plan-note" id="sw-note">${note}</div>
+        ${topBar(t, fav, otherFavs())}
+        ${state.noAlts ? `<div class="plan-note" id="sw-note">${note}</div>` : `<div class="plan-cap" id="sw-note">${note}</div>`}
         <div class="plan-list" id="sw-list">${rows()}</div>`,
       onBack: back
     });
@@ -672,7 +672,7 @@ export function initPlan(ctx) {
     }));
     bindPills(t, slot, idx, ret, { back: "other", noAlts: state.noAlts });
     favHook = () => { $("#sw-favn").textContent = otherFavs(); };
-    $("#sw-fav").addEventListener("click", () => { fav = !fav; $("#sw-fav").classList.toggle("on", fav); $("#sw-list").innerHTML = rows(); bind(); });
+    $("#sw-fav").addEventListener("click", () => { fav = !fav; setFavChip(fav); $("#sw-list").innerHTML = rows(); bind(); });
     $("#sw-q").addEventListener("input", e => {
       q = e.target.value; $("#sw-list").innerHTML = rows(); bind();
       $("#sw-note").textContent = q ? "Resultados entre los platos del plan." : note;

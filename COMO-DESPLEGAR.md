@@ -597,3 +597,10 @@ Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (cach
 - Las alternativas se ordenan **alfabéticamente**.
 - Recargar el plan con «Reemplazar» conserva los favoritos.
 - Caché `despensa-v11`.
+
+## v3.7 — Pantalla de alternativas más visual
+
+- Una **sola fila de selectores** arriba: ⭐ (n) favoritos · ✨ Nueva · ✏️ Apunte · 📖 Mis recetas. Sin cabecera ni texto de relleno.
+- Lista en **tarjetas** con miniatura de 60 px, nombre y estrella; la flecha › desaparece.
+- «Mis recetas» (selector) y «Elegir otro plato» usan el mismo formato.
+- Caché `despensa-v12`.
