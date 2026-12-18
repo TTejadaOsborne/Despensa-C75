@@ -85,7 +85,7 @@ const planApi = initPlan({
   getSlotData, setMealSlot, addProduct, updateProduct,
   deleteRecipe,
   getDishes, saveDishes,
-  addFlow: (kind, dateStr, slot) => openMealSheet(dateStr, slot, null, kind),
+  addFlow: (kind, dateStr, slot, idx) => openMealSheet(dateStr, slot, idx ?? null, kind),
   onPlanChange: () => renderMenu(),
   setShoppingQtyMany: obj => setDoc(shoppingDocRef, { qty: { ...shoppingQty, ...obj } }, { merge: true })
 });
