@@ -14,6 +14,14 @@ export const PLAN_SLOTS = [
 
 const planRef = doc(db, "state", "plan");
 const COUNT_UNITS = ["ud", "bolsa", "bote", "paquete"];
+// Unidades que se pueden elegir al editar un ingrediente. f = equivalencia en g/ml (cda, cdta y taza son aproximadas).
+const QUNITS = [
+  { id: "g", short: "g", grp: "mass", f: 1 }, { id: "kg", short: "kg", grp: "mass", f: 1000 },
+  { id: "ml", short: "ml", grp: "mass", f: 1 }, { id: "l", short: "l", grp: "mass", f: 1000 },
+  { id: "cda", short: "cda", grp: "mass", f: 15 }, { id: "cdta", short: "cdta", grp: "mass", f: 5 }, { id: "taza", short: "taza", grp: "mass", f: 240 },
+  { id: "ud", short: "ud", grp: "count" }, { id: "bolsa", short: "bolsa", grp: "count" }, { id: "bote", short: "bote", grp: "count" }, { id: "paquete", short: "paq.", grp: "count" }
+];
+const QMAP = Object.fromEntries(QUNITS.map(u => [u.id, u]));
 
 export const PLATE_ICON = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="2.6"/><path d="M3.5 4v5.5a1.6 1.6 0 0 0 1.6 1.6H6V20M5.2 4v5M7 4v5M20.5 4c-1.6 1.2-2.5 3.2-2.5 5.5V13h2.5V20"/></svg>`;
 
@@ -107,6 +115,16 @@ export function initPlan(ctx) {
       case "kg": case "l": return g / 1000;
       default: return COUNT_UNITS.includes(product.unit) && ing.units != null ? Number(ing.units) : null;
     }
+  }
+
+  // ---------- Unidades de cantidad (editor) ----------
+  // Equivalencias caseras aproximadas en g/ml (1 ml ≈ 1 g); sirven para descontar del inventario.
+  function toProductUnit(qty, qid, p) {
+    const qu = QMAP[qid]; if (!qu || qty == null || Number.isNaN(qty)) return null;
+    if (COUNT_UNITS.includes(p.unit)) return qu.grp === "count" ? qty : null;
+    if (qu.grp === "count") return null; // ud/bolsa… no tienen equivalencia en g/ml
+    const base = qty * qu.f;
+    return p.unit === "g" || p.unit === "ml" ? base : (p.unit === "kg" || p.unit === "l" ? base / 1000 : null);
   }
 
   // ---------- Necesidades de ingredientes de una lista de platos ----------
@@ -225,7 +243,8 @@ export function initPlan(ctx) {
   // ---------- Pantallas a pantalla completa (estilo DietoPro) ----------
   const stripNum = t => String(t).replace(/^\s*\d+[.)]\s*/, "");
   const stepsOf = r => (r.notes || "").split("\n").map(stripNum).map(s => s.trim()).filter(Boolean);
-  const gramsLabel = i => i.grams != null ? `${fmtNum(i.grams)} g` : (i.amount != null ? `${fmtNum(i.amount)} ${i.unit || ""}`.trim() : "");
+  const gramsLabel = i => i.qty != null && i.qty !== "" && i.qunit ? `${fmtNum(i.qty)} ${QMAP[i.qunit]?.short || i.qunit}`
+    : i.grams != null ? `${fmtNum(i.grams)} g` : (i.amount != null ? `${fmtNum(i.amount)} ${i.unit || ""}`.trim() : "");
 
   function openScreen({ title, body, footer, onBack, menu }) {
     $("#modalRoot").innerHTML = `
@@ -345,19 +364,40 @@ export function initPlan(ctx) {
     });
     $("#ovPS").addEventListener("click", e => { if (!e.target.closest("#ps-pop, #ps-menu")) $("#ps-pop")?.remove(); });
   }
-  // ---------- Editar plato (ingredientes, receta, tiempo) ----------
+  // ---------- Editar plato / receta (ingredientes con cantidad + unidad, receta, tiempo) ----------
+  // args.standalone = { recipe|null, onSaved } → se usa fuera del plan (receta nueva o de "Mis recetas").
   function showEdit(args) {
-    const { id } = args;
-    const r = recipeById(id);
-    if (!r) return closeSheet();
+    const sa = args.standalone || null;
+    const id0 = sa ? (sa.recipe?.id || null) : args.id;
+    const r = sa ? (sa.recipe || {}) : recipeById(args.id);
+    if (!r || (!sa && !id0)) return closeSheet();
+    const creating = !id0;
     const products = ctx.getProducts().slice().sort((a, b) => a.name.localeCompare(b.name, "es"));
-    const wg = i => i.grams != null ? i.grams : (i.amount != null ? (["kg", "l"].includes(i.unit) ? i.amount * 1000 : (["g", "ml"].includes(i.unit) ? i.amount : "")) : "");
+    const pById = pid => products.find(p => p.id === pid);
+    const defQ = p => (p ? ({ kg: "g", l: "ml" }[p.unit] || p.unit) : "ud");
+    const qtyOf = i => {
+      if (i.qty != null && i.qty !== "" && i.qunit) return { qty: i.qty, qunit: i.qunit };
+      if (i.grams != null) return { qty: i.grams, qunit: "g" };
+      if (i.units != null) return { qty: i.units, qunit: "ud" };
+      if (i.amount != null && !i.unmeasured) return { qty: i.amount, qunit: QMAP[i.unit] ? i.unit : "ud" };
+      return { qty: "", qunit: null };
+    };
+    const rowOf = (i, link) => {
+      const q = qtyOf(i), qunit = q.qunit || defQ(pById(link));
+      return { name: i.name, qty: q.qty, qunit, link, measure: i.measure || "", units0: i.units ?? null, orig: i, origKey: `${q.qty}|${qunit}`, touched: !!q.qunit };
+    };
     const rows = [
-      ...(r.ingredients || []).map(i => ({ name: i.name, grams: wg(i), link: i.productId || "__later", measure: i.measure || "", units: i.units ?? null, orig: i })),
-      ...(r.pending || []).map(i => ({ name: i.name, grams: i.grams ?? "", link: "__later", measure: i.measure || "", units: i.units ?? null })),
-      ...(r.extras || []).map(i => ({ name: i.name, grams: i.grams ?? "", link: "__ignore", measure: i.measure || "", units: null }))
+      ...(r.ingredients || []).map(i => rowOf(i, i.productId || "__later")),
+      ...(r.pending || []).map(i => rowOf(i, "__later")),
+      ...(r.extras || []).map(i => rowOf(i, "__ignore"))
     ];
-    const meta = { name: r.name, minutes: r.minutes ?? "", steps: stepsOf(r).join("\n"), tip: r.tip || "" };
+    const meta = { name: r.name || "", minutes: r.minutes ?? "", steps: stepsOf(r).join("\n"), tip: r.tip || "", url: r.url || "" };
+    const hintFor = x => {
+      const p = pById(x.link);
+      if (!p || x.qty === "" || x.qty == null || Number.isNaN(Number(x.qty))) return "";
+      return toProductUnit(Number(x.qty), x.qunit, p) == null
+        ? `⚠ ${QMAP[x.qunit]?.short || x.qunit} no equivale a ${unitOf(p).short} (unidad del producto): se guarda la cantidad, pero no se descontará del inventario.` : "";
+    };
     const rowHtml = (x, n) => `
       <div class="plan-edit-row" data-i="${n}">
         <div class="plan-edit-top">
@@ -365,71 +405,109 @@ export function initPlan(ctx) {
           <button class="pe-del" aria-label="Quitar ingrediente">×</button>
         </div>
         <div class="plan-edit-bot">
-          <input type="number" class="pe-g" inputmode="decimal" min="0" step="any" value="${x.grams === "" || x.grams == null ? "" : x.grams}" placeholder="0"><span>g</span>
-          <select class="pe-link">
-            <option value="__later" ${x.link === "__later" ? "selected" : ""}>⏳ Sin producto aún</option>
-            <option value="__ignore" ${x.link === "__ignore" ? "selected" : ""}>🚫 No medir</option>
-            ${products.map(p => `<option value="${p.id}" ${x.link === p.id ? "selected" : ""}>${escapeHtml(p.name)} (${unitOf(p).short})</option>`).join("")}
-          </select>
+          <input type="number" class="pe-g" inputmode="decimal" min="0" step="any" value="${x.qty === "" || x.qty == null ? "" : x.qty}" placeholder="0" aria-label="Cantidad">
+          <select class="pe-unit" aria-label="Unidad">${QUNITS.map(u => `<option value="${u.id}" ${x.qunit === u.id ? "selected" : ""}>${u.short}</option>`).join("")}</select>
         </div>
+        <select class="pe-link" aria-label="Producto del inventario">
+          <option value="__later" ${x.link === "__later" ? "selected" : ""}>⏳ Sin producto aún</option>
+          <option value="__ignore" ${x.link === "__ignore" ? "selected" : ""}>🚫 No medir</option>
+          ${products.map(p => `<option value="${p.id}" ${x.link === p.id ? "selected" : ""}>${escapeHtml(p.name)} (${unitOf(p).short})</option>`).join("")}
+        </select>
+        <div class="plan-edit-hint">${escapeHtml(hintFor(x))}</div>
       </div>`;
+    const canDelete = !creating && r.source !== "dieta";
     const body = () => `
       <div class="plan-card2">
         <label class="plan-edit-lbl">Nombre del plato</label>
-        <input type="text" id="pe-title" class="plan-edit-in" value="${escapeHtml(meta.name)}">
+        <input type="text" id="pe-title" class="plan-edit-in" value="${escapeHtml(meta.name)}" placeholder="Nombre">
         <label class="plan-edit-lbl">Tiempo (minutos)</label>
         <input type="number" id="pe-min" class="plan-edit-in" inputmode="numeric" min="0" value="${meta.minutes}" placeholder="Opcional">
         <label class="plan-edit-lbl">Ingredientes <small>(por 1 persona)</small></label>
         <div id="pe-rows">${rows.map(rowHtml).join("")}</div>
         <button class="btn btn-secondary" id="pe-add" style="margin:10px 0 4px;">+ Añadir ingrediente</button>
         <label class="plan-edit-lbl">Preparación <small>(un paso por línea)</small></label>
-        <textarea id="pe-steps" class="plan-edit-in" rows="8">${escapeHtml(meta.steps)}</textarea>
+        <textarea id="pe-steps" class="plan-edit-in" rows="${creating ? 5 : 8}">${escapeHtml(meta.steps)}</textarea>
         <label class="plan-edit-lbl">Nota (opcional)</label>
         <textarea id="pe-tip" class="plan-edit-in" rows="2">${escapeHtml(meta.tip)}</textarea>
+        ${sa || meta.url ? `<label class="plan-edit-lbl">Enlace a la receta (opcional)</label><input type="text" id="pe-url" class="plan-edit-in" value="${escapeHtml(meta.url)}" placeholder="https://…">` : ""}
+        ${canDelete ? `<button class="btn btn-danger" id="pe-delete" style="margin-top:22px;width:100%;">Eliminar este plato</button>` : ""}
       </div>`;
-    const back = () => showDish({ ...args, id });
+    const back = sa ? closeSheet : () => showDish({ ...args, id: id0 });
     const grab = () => { // vuelca los campos del DOM a los datos
       meta.name = $("#pe-title").value; meta.minutes = $("#pe-min").value; meta.steps = $("#pe-steps").value; meta.tip = $("#pe-tip").value;
-      $$(".plan-edit-row").forEach(el => {
+      if ($("#pe-url")) meta.url = $("#pe-url").value;
+      $$("#ovPS .plan-edit-row").forEach(el => {
         const x = rows[Number(el.dataset.i)]; if (!x) return;
-        x.name = el.querySelector(".pe-name").value; x.grams = el.querySelector(".pe-g").value; x.link = el.querySelector(".pe-link").value;
+        x.name = el.querySelector(".pe-name").value; x.qty = el.querySelector(".pe-g").value;
+        x.qunit = el.querySelector(".pe-unit").value; x.link = el.querySelector(".pe-link").value;
       });
     };
+    const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+    const withTimeout = (p, ms = 2500) => Promise.race([p, new Promise(res => setTimeout(res, ms))]); // sin conexión no se queda colgado
     const paint = focusLast => {
-      openScreen({ title: "Editar plato", body: body(), footer: `<button class="plan-cta" id="pe-save">Guardar cambios</button>`, onBack: back });
-      $$(".pe-del").forEach(b => b.addEventListener("click", () => { grab(); rows.splice(Number(b.closest(".plan-edit-row").dataset.i), 1); paint(); }));
-      $("#pe-add").addEventListener("click", () => { grab(); rows.push({ name: "", grams: "", link: "__later", measure: "", units: null, auto: true }); paint(true); });
-      $$(".pe-name").forEach(inp => inp.addEventListener("change", () => {
-        const el = inp.closest(".plan-edit-row"); const x = rows[Number(el.dataset.i)];
-        if (x.auto && inp.value.trim()) { const m = matchIngredientToProduct(inp.value, products)?.id; if (m) el.querySelector(".pe-link").value = m; }
-      }));
-      if (focusLast) { const all = $$(".pe-name"); all[all.length - 1]?.focus(); $("#ps-scroll").scrollTop = $("#ps-scroll").scrollHeight; }
+      openScreen({ title: creating ? "Nueva receta" : "Editar plato", body: body(), footer: `<button class="plan-cta" id="pe-save">${creating ? "Guardar receta" : "Guardar cambios"}</button>`, onBack: back });
+      $$("#ovPS .pe-del").forEach(b => b.addEventListener("click", () => { grab(); rows.splice(Number(b.closest(".plan-edit-row").dataset.i), 1); paint(); }));
+      $("#pe-add").addEventListener("click", () => { grab(); rows.push({ name: "", qty: "", qunit: "ud", link: "__later", measure: "", units0: null, orig: null, origKey: null, touched: false, auto: true }); paint(true); });
+      const refresh = el => { const x = rows[Number(el.dataset.i)]; grab(); el.querySelector(".plan-edit-hint").textContent = hintFor(x); return x; };
+      // Al enlazar un producto, la unidad por defecto es la suya (no "g"), salvo que ya haya cantidad o hayas elegido otra.
+      const adoptUnit = (el, x) => {
+        const p = pById(x.link);
+        if (p && !x.touched && (x.qty === "" || x.qty == null)) { x.qunit = defQ(p); el.querySelector(".pe-unit").value = x.qunit; }
+      };
+      $$("#ovPS .plan-edit-row").forEach(el => {
+        el.querySelector(".pe-g").addEventListener("input", () => refresh(el));
+        el.querySelector(".pe-unit").addEventListener("change", () => { const x = refresh(el); x.touched = true; });
+        el.querySelector(".pe-link").addEventListener("change", () => { const x = refresh(el); adoptUnit(el, x); refresh(el); });
+        el.querySelector(".pe-name").addEventListener("change", () => {
+          const x = refresh(el);
+          if (x.auto && x.name.trim()) {
+            const m = matchIngredientToProduct(x.name, products)?.id;
+            if (m) { el.querySelector(".pe-link").value = m; x.link = m; adoptUnit(el, x); refresh(el); }
+          }
+        });
+      });
+      if (focusLast) { const all = $$("#ovPS .pe-name"); all[all.length - 1]?.focus(); $("#ps-scroll").scrollTop = $("#ps-scroll").scrollHeight; }
+      $("#pe-delete")?.addEventListener("click", () => ctx.openConfirm("Eliminar plato", `¿Eliminar "${r.name}"? Los días del menú que lo usan quedarán vacíos.`, "Eliminar", async () => {
+        await withTimeout(Promise.all([ctx.deleteRecipe(id0), deleteDoc(doc(db, "images", id0))]));
+        closeSheet(); sa?.onSaved?.(null, null);
+      }, true));
       $("#pe-save").addEventListener("click", async e => {
-        e.currentTarget.disabled = true; grab();
+        grab();
+        if (!meta.name.trim()) { $("#pe-title").focus(); return; }
+        e.currentTarget.disabled = true;
         const ingredients = [], pending = [], extras = [], byP = {};
         for (const x of rows) {
           const name = x.name.trim(); if (!name) continue;
-          const g = x.grams === "" || x.grams == null ? null : Number(x.grams);
-          const measure = x.measure || null;
-          if (x.link === "__ignore") { extras.push({ name, grams: g, measure }); continue; }
-          if (x.link === "__later") { const e2 = { name, grams: g, measure }; if (x.units != null) e2.units = x.units; pending.push(e2); continue; }
-          const p = products.find(q => q.id === x.link); if (!p) { pending.push({ name, grams: g, measure }); continue; }
-          let amount = g != null ? convert({ grams: g, units: x.units }, p) : (x.orig && x.orig.productId === p.id ? x.orig.amount : null);
-          if (amount == null && x.orig && x.orig.productId === p.id && g == null) amount = x.orig.amount ?? null;
-          if (amount == null) { ingredients.push({ productId: p.id, name, amount: null, unmeasured: true, grams: g, measure }); continue; }
+          const qty = x.qty === "" || x.qty == null || Number.isNaN(Number(x.qty)) ? null : Number(x.qty);
+          const qu = QMAP[x.qunit];
+          const same = x.origKey != null && x.origKey === `${x.qty}|${x.qunit}`; // cantidad y unidad sin tocar
+          const measure = same ? (x.measure || null) : null; // la medida casera ("1 cucharada") describe la cantidad original
+          const grams = qty != null && qu?.grp === "mass" ? Math.round(qty * qu.f * 1000) / 1000 : null;
+          let units = qty != null && qu?.grp === "count" ? qty : null;
+          if (units == null && same && x.units0 != null) units = x.units0;
+          const q = qty != null ? { qty, qunit: x.qunit } : {};
+          if (x.link === "__ignore") { extras.push(clean({ name, grams, measure, ...q })); continue; }
+          if (x.link === "__later") { pending.push(clean({ name, grams, measure, units: units ?? undefined, ...q })); continue; }
+          const p = pById(x.link); if (!p) { pending.push(clean({ name, grams, measure, ...q })); continue; }
+          let amount = qty != null ? toProductUnit(qty, x.qunit, p) : null;
+          if (qty == null && x.orig && x.orig.productId === p.id && x.orig.amount != null) amount = x.orig.amount; // sin cantidad nueva: conserva la anterior
+          if (amount == null) { ingredients.push(clean({ productId: p.id, name, amount: null, unmeasured: true, grams, measure, units: units ?? undefined, ...q })); continue; }
           amount = Math.round(amount * 1000) / 1000;
-          if (byP[p.id]) { byP[p.id].amount = Math.round((byP[p.id].amount + amount) * 1000) / 1000; byP[p.id].grams = (byP[p.id].grams || 0) + (g || 0); continue; }
-          const ent = { productId: p.id, name, amount, unit: p.unit, grams: g, measure };
-          if (x.units != null) ent.units = x.units;
+          if (byP[p.id]) { // el mismo producto dos veces: se suman y se pierde la cantidad "tal cual" (queda en la unidad del producto)
+            const b = byP[p.id]; b.amount = Math.round((b.amount + amount) * 1000) / 1000;
+            b.grams = b.grams != null || grams != null ? (b.grams || 0) + (grams || 0) : null; delete b.qty; delete b.qunit; delete b.measure; continue;
+          }
+          const ent = clean({ productId: p.id, name, amount, unit: p.unit, grams, measure, units: units ?? undefined, ...q });
           byP[p.id] = ent; ingredients.push(ent);
         }
         const steps = meta.steps.split("\n").map(s => stripNum(s).trim()).filter(Boolean);
-        await setDoc(doc(db, "recipes", id), {
-          name: meta.name.trim() || r.name, minutes: meta.minutes === "" ? null : Number(meta.minutes),
-          notes: steps.join("\n"), tip: meta.tip.trim(), ingredients, pending, extras
-        }, { merge: true });
+        const data = { name: meta.name.trim(), minutes: meta.minutes === "" ? null : Number(meta.minutes), notes: steps.join("\n"), tip: meta.tip.trim(), ingredients, pending, extras, updatedAt: Date.now() };
+        if (sa) data.url = meta.url.trim();
+        let newId = id0;
+        if (creating) { newId = "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); Object.assign(data, { url: (meta.url || "").trim(), source: "propia" }); }
+        await withTimeout(setDoc(doc(db, "recipes", newId), data, { merge: true }));
         await new Promise(res => setTimeout(res, 60));
-        back();
+        if (sa) { closeSheet(); sa.onSaved?.(newId, data.name); } else back();
       });
     };
     paint();
@@ -810,6 +888,7 @@ export function initPlan(ctx) {
     openBase, openApply, openImageBulk, openImport: openImportSheet, openShop: openShopSheet, materialize,
     openDish: (dateStr, slot, idx, locked) => showDish({ id: ctx.getDishes(dateStr, slot)[idx]?.recipeId, slot, idx, mode: "plan", t: { dateStr }, locked }),
     openAdd: (dateStr, slot) => showSwap({ dateStr }, slot, null, {}),
+    openRecipeForm: (recipe, onSaved) => showEdit({ standalone: { recipe, onSaved } }),
     timeOf: slot => plan?.times?.[slot] || "",
     hasPlan: () => !!(plan && (plan.days || []).length)
   };

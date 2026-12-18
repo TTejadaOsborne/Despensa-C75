@@ -22,6 +22,8 @@
 * { box-sizing: border-box; }
 
 html, body {
+  max-width: 100%;
+  overflow-x: clip; /* nada puede ensanchar la página: si no, en iPhone las pantallas a pantalla completa se salen por la derecha */
   margin: 0;
   padding: 0;
   background: var(--bg);
@@ -122,7 +124,7 @@ main {
 .zone-group { margin-bottom: 20px; }
 .prod-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px;
 }
 .prod-card {
@@ -1122,3 +1124,19 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
 #ovIB input[type=file] { width: 100%; margin: 6px 0 10px; font-size: 14px; }
 .plan-title { color: var(--plan-text, #2B3A42); }
 #ovIB input[type=file]::file-selector-button { border: 0; border-radius: 999px; background: var(--plan-soft); color: var(--plan); font: inherit; font-weight: 700; padding: 9px 16px; margin-right: 10px; cursor: pointer; }
+
+/* Editor de ingredientes: cantidad + unidad en una línea, producto debajo */
+.plan-edit-bot .pe-g { width: 96px; flex: none; }
+.plan-edit-bot .pe-unit { width: 92px; flex: none; border: 1.5px solid #E1E8EA; border-radius: 10px; padding: 9px 6px; font: inherit; font-size: 15px; background: #fff; color: var(--plan-text, #2B3A42); }
+.plan-edit-row > .pe-link { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; border: 1.5px solid #E1E8EA; border-radius: 10px; padding: 9px 8px; font: inherit; font-size: 14px; background: #fff; color: var(--plan-text, #2B3A42); }
+.plan-edit-hint { font-size: 12.5px; line-height: 1.35; color: #A55B14; margin: 6px 2px 0; }
+.plan-edit-hint:empty { display: none; }
+
+.prod-card { min-width: 0; }
+.prod-card-name { overflow-wrap: anywhere; }
+
+/* iPhone: Safari hace zoom al enfocar un campo con letra < 16 px y la pantalla se queda ensanchada/cortada. */
+@supports (-webkit-touch-callout: none) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea { font-size: 16px !important; }
+}
+.plan-edit-bot .pe-g, .plan-edit-bot .pe-unit, .plan-edit-row > .pe-link { font-size: 16px; }
