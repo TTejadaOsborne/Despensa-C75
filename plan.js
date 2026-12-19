@@ -13,6 +13,7 @@ export const PLAN_SLOTS = [
 ];
 
 const planRef = doc(db, "state", "plan");
+const removedRef = doc(db, "state", "removed"); // ids de alternativas eliminadas: el cargador del plan no las recrea
 const portionsRef = doc(db, "state", "portions"); // raciones: { tomas, bea } (1 = ración base de la receta)
 const COUNT_UNITS = ["ud", "bolsa", "bote", "paquete"];
 // Unidades que se pueden elegir al editar un ingrediente. f = equivalencia en g/ml (cda, cdta y taza son aproximadas).
@@ -78,6 +79,8 @@ export function initPlan(ctx) {
   const factor = v => { const n = Number(String(v).replace(",", ".")); return isFinite(n) && n >= 0 ? n : 1; };
   let portions = { tomas: 1, bea: 1 };
   const pTotal = () => portions.tomas + portions.bea;
+  let removedIds = [];
+  onSnapshot(removedRef, snap => { removedIds = snap.exists() ? (snap.data().ids || []) : []; });
   onSnapshot(portionsRef, snap => { if (snap.exists()) { const d = snap.data(); portions = { tomas: factor(d.tomas ?? 1), bea: factor(d.bea ?? 1) }; } ctx.onPlanChange?.(); });
 
   const recipeById = id => ctx.getRecipes().find(r => r.id === id);
@@ -91,7 +94,27 @@ export function initPlan(ctx) {
     r.hidden = on; // optimista
     setDoc(doc(db, "recipes", id), { hidden: on }, { merge: true }).catch(() => {});
   }
-  let rmHook = null; // quitar una alternativa en el modo «Quitar alternativas»
+  const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  // Fechas (de hoy en adelante) en las que este plato está elegido en el menú.
+  const usedOn = id => {
+    const today = todayStr(), out = [];
+    for (const ds of Object.keys(ctx.getMenuMap?.() || {})) {
+      if (ds < today) continue;
+      if (PLAN_SLOTS.some(s => ctx.getDishes(ds, s.id).some(d => d.recipeId === id))) out.push(ds);
+    }
+    return out.sort();
+  };
+  // Elimina la alternativa de verdad (receta, imagen y vínculo con su plato base) y la apunta para que el plan no la recree.
+  function deleteAlternative(id) {
+    const r = recipeById(id); if (!r) return;
+    r.hidden = true; // desaparece de las listas al instante; el snapshot confirma el borrado
+    const base = r.altFor ? recipeById(r.altFor) : null;
+    if (base) { base.alternatives = (base.alternatives || []).filter(x => x !== id); setDoc(doc(db, "recipes", base.id), { alternatives: base.alternatives }, { merge: true }).catch(() => {}); }
+    if (r.hasImage) deleteDoc(doc(db, "images", id)).catch(() => {});
+    removedIds = [...new Set([...removedIds, id])];
+    setDoc(removedRef, { ids: removedIds }, { merge: true }).catch(() => {});
+    deleteDoc(doc(db, "recipes", id)).catch(() => {});
+  }
   function toggleFav(id) {
     const r = recipeById(id); if (!r) return null;
     r.fav = !r.fav; // optimista; el snapshot de Firestore lo confirma
@@ -288,11 +311,8 @@ export function initPlan(ctx) {
         ${footer ? `<div class="plan-foot-bar">${footer}</div>` : ""}
       </div>`;
     $("#ps-back").addEventListener("click", onBack || closeSheet);
-    favHook = null; rmHook = null;
+    favHook = null;
     $("#ps-scroll")?.addEventListener("click", e => {
-      const rm = e.target.closest?.(".plan-rm");
-      if (rm) { e.stopPropagation(); e.preventDefault(); rmHook?.(rm.dataset.rm); return; }
-      if ($("#sw-list")?.classList.contains("editing") && e.target.closest?.(".plan-opt")) { e.stopPropagation(); e.preventDefault(); return; } // en modo quitar, tocar la fila no abre la ficha
       const s = e.target.closest?.(".plan-fav"); if (!s) return;
       e.stopPropagation(); e.preventDefault(); // no abre la ficha
       const on = toggleFav(s.dataset.fav); if (on == null) return;
@@ -590,67 +610,103 @@ export function initPlan(ctx) {
     const alts = recipeById(orig)?.alternatives || [];
     return alts.length ? [orig, ...alts].filter(ok) : [];
   };
-  const optRows = list => list.map(r => `
+  const TRASH = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg>`;
+  const optRows = (list, { swipe = false } = {}) => list.map(r => (swipe && r.altFor ? `<div class="plan-swipe" data-id="${r.id}"><button class="plan-swipe-del" data-del="${r.id}" aria-label="Eliminar ${escapeHtml(r.name)}">${TRASH}</button>` : "") + `
     <button class="plan-opt" data-id="${r.id}">
       ${thumbHtml(r)}
       <span class="plan-dish-name">${escapeHtml(r.name)}<small>${[r.minutes ? r.minutes + " min" : "", ((r.ingredients || []).length || (r.pending || []).length) ? "" : "sin receta cargada"].filter(Boolean).join(" · ")}</small></span>
-      ${r.altFor ? `<span class="plan-rm" data-rm="${r.id}" role="button" aria-label="Quitar de las alternativas">✕</span>` : ""}${favStar(r)}<span class="plan-chev">›</span>
-    </button>`).join("");
+      ${favStar(r)}<span class="plan-chev">›</span>
+    </button>` + (swipe && r.altFor ? "</div>" : "")).join("");
 
   // CAMBIAR PLATO: únicamente las alternativas que propone el plan para este plato.
   function showAlts(t, slot, idx, state = {}, ret) {
     const cur = idsOf(t, slot)[idx];
     let ids = altsOf(cur, t, slot, idx);
-    const hiddenIds = () => altsOf(cur, t, slot, idx, true).filter(x => recipeById(x)?.hidden);
+    const hiddenIds = () => altsOf(cur, t, slot, idx, true).filter(x => recipeById(x)?.hidden && removedIds.indexOf(x) < 0);
     if (!ids.length && !hiddenIds().length) return showOther(t, slot, idx, { ...state, noAlts: true }, ret); // sin alternativas propuestas: directo a "otro plato"
-    let q = state.q || "", fav = !!state.fav; const editing = !!state.editing;
+    let q = state.q || "", fav = !!state.fav;
     const list = () => ids.map(recipeById).filter(r => r && (!fav || r.fav) && (!q || norm(r.name).includes(norm(q)))).sort((a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" })); // orden alfabético
-    const rows = () => optRows(list()) || `<div class="plan-none">${!ids.length ? "Has quitado todas las alternativas. Puedes recuperarlas desde ☰ → Quitadas." : fav && !q ? "Aún no has marcado ninguna de estas alternativas como favorita. Toca ☆ en las que más os gusten." : "Sin coincidencias entre las alternativas."}</div>`;
+    const rows = () => optRows(list(), { swipe: true }) || `<div class="plan-none">${!ids.length ? "No quedan alternativas para este plato." : fav && !q ? "Aún no has marcado ninguna de estas alternativas como favorita. Toca ☆ en las que más os gusten." : "Sin coincidencias entre las alternativas."}</div>`;
     const ph = () => `Buscar entre las ${ids.length} alternativas`;
+    // Pista para descubrir el gesto: solo las primeras veces.
+    let showHint = false;
+    try { const n = Number(localStorage.getItem("despensa_swipe_hint") || 0); if (n < 3 && list().some(r => r.altFor)) { showHint = true; localStorage.setItem("despensa_swipe_hint", String(n + 1)); } } catch (e) {}
     openScreen({
-      title: editing ? "Quitar alternativas" : "Cambiar plato",
-      menu: !editing,
+      title: "Cambiar plato",
+      menu: hiddenIds().length > 0, // solo si quedan alternativas «quitadas» de la versión anterior
       body: `
         <input type="text" id="sw-q" class="plan-search" placeholder="${ph()}" value="${escapeHtml(q)}" autocomplete="off">
-        ${editing ? `<div class="plan-cap">Toca ✕ en las que no quieras ver. No se borran: puedes recuperarlas desde ☰ → Quitadas.</div>` : topBar(t, fav, favCount(ids))}
-        <div class="plan-list ${editing ? "editing" : ""}" id="sw-list">${rows()}</div>`,
-      footer: editing ? `<div class="plan-undo" id="sw-undo" hidden></div><button class="plan-cta" id="sw-done">Listo</button>` : `<button class="plan-cta soft" id="sw-other">Elegir otro plato del plan</button>`,
-      onBack: editing ? () => showAlts(t, slot, idx, { q, fav }, ret) : () => showDish({ id: cur, slot, idx, mode: "plan", t, ret })
+        ${topBar(t, fav, favCount(ids))}
+        ${showHint ? `<div class="plan-cap" id="sw-hint">← Desliza una alternativa hacia la izquierda para eliminarla</div>` : ""}
+        <div class="plan-list" id="sw-list">${rows()}</div>`,
+      footer: `<div class="plan-undo" id="sw-undo" hidden></div><button class="plan-cta soft" id="sw-other">Elegir otro plato del plan</button>`,
+      onBack: () => showDish({ id: cur, slot, idx, mode: "plan", t, ret })
     });
-    const bind = () => $$("#sw-list .plan-opt").forEach(b => b.addEventListener("click", () => {
-      const scroll = $("#ps-scroll")?.scrollTop || 0;
-      showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "alts", q, scroll, fav }, t, ret });
-    }));
-    $("#sw-q").addEventListener("input", e => { q = e.target.value; $("#sw-list").innerHTML = rows(); bind(); });
-    if (editing) {
-      let undoTimer = null;
-      rmHook = id => {
-        const r = recipeById(id); if (!r) return;
-        setHidden(id, true); ids = ids.filter(x => x !== id);
-        $(`#sw-list .plan-opt[data-id="${id}"]`)?.remove();
-        if (!$("#sw-list .plan-opt")) $("#sw-list").innerHTML = rows();
-        $("#sw-q").placeholder = ph();
-        const u = $("#sw-undo"); u.hidden = false;
-        u.innerHTML = `<span>Quitada: ${escapeHtml(r.name)}</span><button id="sw-undo-b">Deshacer</button>`;
-        $("#sw-undo-b").addEventListener("click", () => { setHidden(id, false); ids.push(id); u.hidden = true; $("#sw-list").innerHTML = rows(); $("#sw-q").placeholder = ph(); clearTimeout(undoTimer); });
-        clearTimeout(undoTimer); undoTimer = setTimeout(() => { u.hidden = true; }, 6000);
-      };
-      $("#sw-done").addEventListener("click", () => showAlts(t, slot, idx, { q, fav }, ret));
-      return;
-    }
+    let swipedAt = 0, openRow = null;
+    const msg = (html, ms = 5000) => { const u = $("#sw-undo"); u.hidden = false; u.innerHTML = html; clearTimeout(msg.tm); msg.tm = setTimeout(() => { u.hidden = true; }, ms); };
+    const bind = () => {
+      $$("#sw-list .plan-opt").forEach(b => b.addEventListener("click", () => {
+        if (Date.now() - swipedAt < 120) return;            // el soltar de un deslizamiento no abre la ficha
+        if (openRow) { closeRow(openRow); return; }          // con la papelera abierta, tocar la fila solo la cierra
+        const scroll = $("#ps-scroll")?.scrollTop || 0;
+        showDish({ id: b.dataset.id, slot, idx, mode: "preview", from: { view: "alts", q, scroll, fav }, t, ret });
+      }));
+      $$("#sw-list .plan-swipe-del").forEach(b => b.addEventListener("click", () => askDelete(b.dataset.del)));
+    };
+    const W = 88; // ancho de la papelera abierta
+    const setX = (row, x) => { row.querySelector(".plan-opt").style.transform = x ? `translateX(${x}px)` : ""; row.style.setProperty("--w", `${Math.abs(x)}px`); row.style.setProperty("--p", Math.min(1, Math.abs(x) / W)); row.classList.toggle("swiping", !!x); };
+    const closeRow = row => { row.querySelector(".plan-opt").style.transition = ""; setX(row, 0); row.classList.remove("open"); if (openRow === row) openRow = null; };
+    const askDelete = id => {
+      const r = recipeById(id); if (!r) return;
+      const used = usedOn(id);
+      if (used.length) { // elegida en el menú: no se elimina para no dejarlo roto
+        const [y, m, d] = used[0].split("-"); closeRow($(`#sw-list .plan-swipe[data-id="${id}"]`));
+        return msg(`<span>«${escapeHtml(r.name)}» está elegida el ${d}/${m}${used.length > 1 ? ` y ${used.length - 1} día${used.length > 2 ? "s" : ""} más` : ""}. Cámbiala antes de eliminarla.</span>`, 7000);
+      }
+      deleteAlternative(id); ids = ids.filter(x => x !== id); openRow = null;
+      const row = $(`#sw-list .plan-swipe[data-id="${id}"]`);
+      row.style.maxHeight = `${row.offsetHeight}px`; row.getBoundingClientRect(); row.classList.add("removing");
+      setTimeout(() => { row.remove(); if (!$("#sw-list .plan-opt")) $("#sw-list").innerHTML = rows(); }, 230);
+      $("#sw-q").placeholder = ph(); favHook?.(); $("#sw-hint")?.remove();
+      try { localStorage.setItem("despensa_swipe_hint", "3"); } catch (e) {}
+      msg(`<span>Eliminada: ${escapeHtml(r.name)}</span>`, 3500);
+    };
+    // Gesto: deslizar a la izquierda -> aparece la papelera (crece con el dedo) -> pulsarla elimina.
+    const listEl = $("#sw-list"); let g = null;
+    listEl.addEventListener("pointerdown", e => {
+      const row = e.target.closest(".plan-swipe"); if (!row || e.target.closest(".plan-swipe-del, .plan-fav")) return;
+      if (openRow && openRow !== row) closeRow(openRow);
+      g = { row, id: e.pointerId, x0: e.clientX, y0: e.clientY, base: row.classList.contains("open") ? -W : 0, lock: null };
+    });
+    listEl.addEventListener("pointermove", e => {
+      if (!g || e.pointerId !== g.id) return;
+      const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
+      if (!g.lock) {
+        if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.4) { g.lock = "h"; try { g.row.setPointerCapture(g.id); } catch (err) {} g.row.querySelector(".plan-opt").style.transition = "none"; }
+        else if (Math.abs(dy) > 8) { g = null; return; }
+        else return;
+      }
+      setX(g.row, Math.max(-W * 1.7, Math.min(0, g.base + dx)));
+    });
+    const end = e => {
+      if (!g || e.pointerId !== g.id) return;
+      const row = g.row, was = g.lock; g = null; if (was !== "h") return;
+      swipedAt = Date.now();
+      const opt = row.querySelector(".plan-opt"); opt.style.transition = "";
+      const x = Number((opt.style.transform.match(/-?[\d.]+/) || [0])[0]);
+      if (x < -W * 0.5) { setX(row, -W); row.classList.add("open"); openRow = row; } else closeRow(row);
+    };
+    listEl.addEventListener("pointerup", end); listEl.addEventListener("pointercancel", end);
+    $("#sw-q").addEventListener("input", e => { q = e.target.value; openRow = null; $("#sw-list").innerHTML = rows(); bind(); });
     bindPills(t, slot, idx, ret, { back: "alts" });
     favHook = () => { $("#sw-favn").textContent = favCount(ids); };
-    $("#sw-fav").addEventListener("click", () => { fav = !fav; setFavChip(fav); $("#sw-list").innerHTML = rows(); bind(); });
+    $("#sw-fav").addEventListener("click", () => { fav = !fav; setFavChip(fav); openRow = null; $("#sw-list").innerHTML = rows(); bind(); });
     $("#sw-other").addEventListener("click", () => showOther(t, slot, idx, {}, ret));
-    $("#ps-menu").addEventListener("click", e => {
+    $("#ps-menu")?.addEventListener("click", e => {
       e.stopPropagation();
       if ($("#ps-pop")) return $("#ps-pop").remove();
-      const nh = hiddenIds().length;
-      $("#ovPS").insertAdjacentHTML("beforeend", `<div class="plan-pop" id="ps-pop">
-        <button id="al-edit">✂️ Quitar alternativas</button>
-        <button id="al-hidden" ${nh ? "" : "disabled"}>👁 Quitadas (${nh})</button></div>`);
-      $("#al-edit").addEventListener("click", () => showAlts(t, slot, idx, { q, fav, editing: true }, ret));
-      $("#al-hidden").addEventListener("click", () => nh && showHiddenAlts(t, slot, idx, { q, fav }, ret));
+      $("#ovPS").insertAdjacentHTML("beforeend", `<div class="plan-pop" id="ps-pop"><button id="al-hidden">👁 Quitadas (${hiddenIds().length})</button></div>`);
+      $("#al-hidden").addEventListener("click", () => showHiddenAlts(t, slot, idx, { q, fav }, ret));
     });
     $("#ovPS").addEventListener("click", e => { if (!e.target.closest("#ps-pop, #ps-menu")) $("#ps-pop")?.remove(); });
     bind();
@@ -1065,14 +1121,19 @@ export function initPlan(ctx) {
       $("#modalRoot").innerHTML = `
         <div class="overlay" id="ovIM"><div class="sheet plan-sheet">
           <h3 class="plan-title">Cargar plan</h3>${body}
+          ${removedIds.length ? `<p class="plan-soft" id="im-gone">${removedIds.length} alternativa${removedIds.length === 1 ? "" : "s"} eliminada${removedIds.length === 1 ? "" : "s"} no se volver${removedIds.length === 1 ? "á" : "án"} a cargar. <a href="#" id="im-regain">Permitirlas de nuevo</a></p>` : ""}
           <div class="sheet-actions" style="margin-top:12px;"><button class="btn btn-secondary" id="im-cancel">Cancelar</button>${data ? `<button class="btn btn-primary" id="im-ok">Cargar plan</button>` : ""}</div>
         </div></div>`;
       $("#ovIM").addEventListener("click", e => { if (e.target.id === "ovIM") closeSheet(); });
       $("#im-cancel").addEventListener("click", closeSheet);
+      $("#im-regain")?.addEventListener("click", e => { e.preventDefault(); removedIds = []; setDoc(removedRef, { ids: [] }).catch(() => {}); $("#im-gone").textContent = "Las alternativas eliminadas volverán a cargarse con el plan."; });
       $("#im-file")?.addEventListener("change", async e => {
         try {
           const parsed = JSON.parse(await e.target.files[0].text());
           if (!parsed.dishes || !parsed.days) throw new Error("no parece un plan");
+          const gone = new Set(removedIds); // alternativas que eliminaste: no se vuelven a crear
+          parsed.dishes = parsed.dishes.filter(d => !gone.has(d.id));
+          parsed.dishes.forEach(d => { if (d.alternatives) d.alternatives = d.alternatives.filter(x => !gone.has(x)); });
           data = parsed;
           const prods = ctx.getProducts();
           data.dishes.forEach(d => d.ingredients.forEach(i => {

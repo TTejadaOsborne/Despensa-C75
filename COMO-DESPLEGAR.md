@@ -619,3 +619,11 @@ Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (cach
 - No se borra nada: la alternativa recibe `hidden: true` en su receta. Se recupera desde «Quitadas» (↺ Incluir). Es común a los dos móviles, vale para todos los días en que aparezca ese plato y sobrevive a recargar el plan.
 - Las quitadas no salen ni en la lista de alternativas, ni desde otra alternativa elegida, ni en «Elegir otro plato». El plato original nunca se puede quitar.
 - Caché `despensa-v14`.
+
+## v3.10 — Eliminar alternativas deslizando
+
+- En «Cambiar plato», **desliza una alternativa hacia la izquierda**: aparece una papelera roja que crece con el dedo; púlsala para **eliminarla del todo** (receta, imagen y vínculo con su plato base). Tocar la fila abierta solo la cierra. Una pista lo explica las primeras veces.
+- Sustituye al modo ✕ de la v3.9. Si aún tienes alternativas «quitadas» de esa versión, siguen en ☰ → Quitadas.
+- **No se puede eliminar** una alternativa que esté elegida en el menú de hoy en adelante: avisa con la fecha.
+- Las eliminadas se apuntan en `state/removed`: **recargar el plan con el JSON no las recrea**. El diálogo de carga indica cuántas hay y permite «Permitirlas de nuevo».
+- Caché `despensa-v15`.

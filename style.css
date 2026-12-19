@@ -1202,3 +1202,11 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
 .plan-pop button:disabled { opacity: .4; }
 .plan-hid-row { display: flex; align-items: center; gap: 12px; }
 .plan-back-in { flex: 0 0 auto; border: 0; border-radius: 999px; background: var(--plan-soft); color: var(--plan); font: inherit; font-weight: 700; font-size: 13px; padding: 9px 13px; cursor: pointer; }
+
+/* Deslizar a la izquierda para eliminar una alternativa */
+.plan-swipe { position: relative; border-radius: 20px; overflow: hidden; box-shadow: var(--shadow); touch-action: pan-y; -webkit-user-select: none; user-select: none; transition: max-height .22s ease, opacity .22s ease, margin .22s ease; }
+.plan-swipe.removing { max-height: 0 !important; opacity: 0; margin-top: -10px; }
+#sw-list .plan-swipe .plan-opt { position: relative; width: 100%; box-shadow: none; touch-action: pan-y; transition: transform .22s ease; will-change: transform; }
+.plan-swipe-del { position: absolute; top: 0; bottom: 0; right: 0; width: var(--w, 0px); min-width: 0; padding: 0; border: 0; background: #E5484D; color: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; opacity: 0; cursor: pointer; }
+.plan-swipe.swiping .plan-swipe-del { opacity: 1; }
+.plan-swipe-del svg { flex: 0 0 auto; transform: scale(calc(.45 + var(--p, 0) * .55)); transition: transform .08s linear; }
