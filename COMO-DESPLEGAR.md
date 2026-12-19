@@ -604,3 +604,10 @@ Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (cach
 - Lista en **tarjetas** con miniatura de 60 px, nombre y estrella; la flecha › desaparece.
 - «Mis recetas» (selector) y «Elegir otro plato» usan el mismo formato.
 - Caché `despensa-v12`.
+
+## v3.8 — Alternativas del postre y «Restaurar plato original»
+
+- **Postre (Pera):** 5 alternativas propias (albaricoque, cereza, ciruela, dátil, granada) que van en el **JSON del plan** (`plan-271126.json`, no está en el repo): recarga con Menú ⋯ → «Cargar o actualizar el plan» sin marcar «Reemplazar».
+- Cada plato usa solo las alternativas **de su posición** en la comida: el postre no ofrece las del principal ni al revés, aunque hayas puesto una receta tuya en su hueco.
+- **↺ Restaurar plato original:** en cualquier comida, si el plato elegido es una alternativa, la ficha muestra el botón con el nombre del original y lo repone de un toque.
+- Caché `despensa-v13`.

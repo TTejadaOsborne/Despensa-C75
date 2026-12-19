@@ -348,7 +348,9 @@ export function initPlan(ctx) {
       </div>
       ${mode === "plan" ? `
       <div class="plan-rate"><b>Valora este plato</b><span id="pd-stars">${[1, 2, 3, 4, 5].map(n => `<button class="plan-star" data-n="${n}" aria-label="${n} estrellas">${n <= rating ? "★" : "☆"}</button>`).join("")}</span></div>` : ""}`;
-    const footer = locked ? "" : `<button class="plan-cta" id="pd-swap">${ICON_SWAP}Intercambiar plato</button>`;
+    // Si este plato es una alternativa elegida (en cualquier comida), se puede volver al plato original del plan.
+    const origId = mode === "plan" && !locked && t?.dateStr && r.altFor && recipeById(r.altFor) ? r.altFor : null;
+    const footer = locked ? "" : `<button class="plan-cta" id="pd-swap">${ICON_SWAP}Intercambiar plato</button>${origId ? `<button class="plan-restore" id="pd-restore"><span>↺ Restaurar plato original</span><small>${escapeHtml(recipeById(origId).name)}</small></button>` : ""}`;
     const slotLabel = slot ? (PLAN_SLOTS.find(s => s.id === slot)?.label || "Plato") : "Plato";
     const again = extra => showDish({ id, slot, idx, mode, tab: curTab, from, t, ret, locked, ...extra });
     openScreen({
@@ -376,6 +378,12 @@ export function initPlan(ctx) {
     }));
     if (mode === "plan") {
       $("#pd-swap")?.addEventListener("click", () => showSwap(t, slot, idx, {}, ret));
+      $("#pd-restore")?.addEventListener("click", async e => {
+        e.currentTarget.disabled = true;
+        await materialize([origId]);
+        await putDish(t, slot, idx, origId);
+        ret ? ret() : closeSheet();
+      });
     } else {
       $("#pd-swap").addEventListener("click", async e => {
         e.currentTarget.disabled = true;
@@ -560,16 +568,18 @@ export function initPlan(ctx) {
     const startDow = Number.isInteger(plan?.startDow) ? plan.startDow : 0;
     return ((i - startDow + 7) % 7) + 1;
   };
-  const altsOf = (cur, t, slot) => {
+  const altsOf = (cur, t, slot, idx) => {
     const ok = (x, i, a) => a.indexOf(x) === i && x !== cur && recipeById(x);
     const base = baseOf(cur ? recipeById(cur) : null);
     if (base) return [base.id, ...(base.alternatives || [])].filter(ok);
     // El plato actual no es un plato del plan con alternativas (p. ej. ya lo cambiaste por una receta tuya):
-    // las alternativas son las de esa comida de ese día del plan.
-    if (!t?.dateStr || !slot) return [];
-    const baseIds = dayData(planDayOf(t.dateStr))?.slots?.[slot] || [];
-    if (baseIds.includes(cur)) return []; // es un plato del plan sin alternativas propias (p. ej. la fruta)
-    return baseIds.filter(id => (recipeById(id)?.alternatives || []).length).flatMap(id => [id, ...recipeById(id).alternatives]).filter(ok); // solo platos con alternativas (no la fruta, etc.)
+    // se usan las alternativas del plato que ocupa ESA posición en la comida del plan (el principal con las suyas, el postre con las suyas),
+    // sin mezclar las de otros platos de la misma comida.
+    if (!t?.dateStr || !slot || idx == null) return [];
+    const orig = (dayData(planDayOf(t.dateStr))?.slots?.[slot] || [])[idx];
+    if (!orig || orig === cur) return [];
+    const alts = recipeById(orig)?.alternatives || [];
+    return alts.length ? [orig, ...alts].filter(ok) : [];
   };
   const optRows = list => list.map(r => `
     <button class="plan-opt" data-id="${r.id}">
@@ -581,7 +591,7 @@ export function initPlan(ctx) {
   // CAMBIAR PLATO: únicamente las alternativas que propone el plan para este plato.
   function showAlts(t, slot, idx, state = {}, ret) {
     const cur = idsOf(t, slot)[idx];
-    const ids = altsOf(cur, t, slot);
+    const ids = altsOf(cur, t, slot, idx);
     if (!ids.length) return showOther(t, slot, idx, { ...state, noAlts: true }, ret); // sin alternativas propuestas: directo a "otro plato"
     let q = state.q || "", fav = !!state.fav;
     const list = () => ids.map(recipeById).filter(r => r && (!fav || r.fav) && (!q || norm(r.name).includes(norm(q)))).sort((a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" })); // orden alfabético
@@ -642,7 +652,7 @@ export function initPlan(ctx) {
   // ELEGIR OTRO PLATO: recetas guardadas y otros platos del plan que NO están entre las alternativas propuestas.
   function showOther(t, slot, idx, state = {}, ret) {
     const cur = idsOf(t, slot)[idx];
-    const proposed = new Set(altsOf(cur, t, slot)); if (cur) proposed.add(cur);
+    const proposed = new Set(altsOf(cur, t, slot, idx)); if (cur) proposed.add(cur);
     let q = state.q || "", fav = !!state.fav;
     const slotLabel = PLAN_SLOTS.find(s => s.id === slot).label;
     const byName = (a, b) => a.name.localeCompare(b.name, "es");

@@ -1184,3 +1184,9 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
 #sw-list .plan-fav { padding: 12px 8px 12px 4px; }
 .plan-toolbar { gap: 5px; }
 .tb-chip { padding: 8px 9px; font-size: 12.5px; gap: 3px; }
+
+/* Restaurar el plato original (cuando se eligió una alternativa) */
+.plan-restore { display: block; width: 100%; margin: 6px 0 0; padding: 12px 8px 4px; border: 0; background: none; color: var(--plan); font: inherit; font-weight: 700; font-size: 15px; text-align: center; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-restore:disabled { opacity: .5; }
+.plan-restore { white-space: normal; padding-top: 10px; line-height: 1.25; }
+.plan-restore small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 500; color: #7B8A91; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
