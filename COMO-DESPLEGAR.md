@@ -611,3 +611,11 @@ Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (cach
 - Cada plato usa solo las alternativas **de su posición** en la comida: el postre no ofrece las del principal ni al revés, aunque hayas puesto una receta tuya en su hueco.
 - **↺ Restaurar plato original:** en cualquier comida, si el plato elegido es una alternativa, la ficha muestra el botón con el nombre del original y lo repone de un toque.
 - Caché `despensa-v13`.
+
+## v3.9 — Quitar alternativas
+
+- En «Cambiar plato», menú ☰ (arriba a la derecha): **✂️ Quitar alternativas** y **👁 Quitadas (n)**.
+- Modo quitar: ✕ en cada alternativa, aviso «Quitada: … · Deshacer» y botón «Listo». Tocar la fila no abre la ficha en este modo.
+- No se borra nada: la alternativa recibe `hidden: true` en su receta. Se recupera desde «Quitadas» (↺ Incluir). Es común a los dos móviles, vale para todos los días en que aparezca ese plato y sobrevive a recargar el plan.
+- Las quitadas no salen ni en la lista de alternativas, ni desde otra alternativa elegida, ni en «Elegir otro plato». El plato original nunca se puede quitar.
+- Caché `despensa-v14`.

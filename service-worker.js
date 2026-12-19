@@ -1,4 +1,4 @@
-const CACHE_NAME = "despensa-v13";
+const CACHE_NAME = "despensa-v14";
 const PRECACHE = ["./", "index.html", "style.css", "app.js", "data.js", "plan.js", "pdf-import.js", "firebase-config.js", "manifest.json", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", event => {
