@@ -1,6 +1,9 @@
-// Progreso corporal: peso y composición (bioimpedancia). Los datos se guardan SOLO en este móvil (localStorage):
-// no se suben a Firestore, así cada persona ve únicamente los suyos. Hay copia de seguridad en fichero.
-const KEY = "despensa_progreso_v1";
+// Progreso corporal: peso y composición (bioimpedancia). Se guarda en Firestore (colección `progress`),
+// visible para Tomás y Bea en cualquier móvil. Cada medición lleva la persona y el aparato.
+import { db, doc, collection, setDoc, deleteDoc, onSnapshot } from "./firebase-config.js";
+const LEGACY_KEY = "despensa_progreso_v1"; // v3.13: datos que se guardaron solo en el móvil -> se suben una vez
+const PKEY = "despensa_progreso_persona";
+export const PERSONAS = ["Tomás", "Bea"];
 
 const METRICS = [
   { id: "peso", label: "Peso", unit: "kg", dec: 1 },
@@ -12,8 +15,6 @@ const METRICS = [
   { id: "visceral", label: "Grasa visceral", unit: "", dec: 0 }
 ];
 
-const load = () => { try { const d = JSON.parse(localStorage.getItem(KEY) || "null"); if (d && Array.isArray(d.entries)) return d; } catch (e) {} return { name: "", entries: [] }; };
-const save = d => { try { localStorage.setItem(KEY, JSON.stringify(d)); return true; } catch (e) { return false; } };
 
 // "82,4" o "82.4" -> 82.4 ; vacío -> null
 export const num = v => { const t = String(v ?? "").trim().replace(",", "."); if (!t) return null; const n = Number(t); return Number.isFinite(n) ? n : NaN; };
@@ -95,7 +96,11 @@ export function parseWithingsCsv(text, aparato = "Báscula Withings") {
 
 export function initProgreso(ctx) {
   const { $, $$, escapeHtml, closeSheet, openConfirm } = ctx;
-  let data = load();
+  let docs = [];            // todas las mediciones (de las dos personas), desde Firestore
+  let synced = false;
+  let persona = (() => { try { const p = localStorage.getItem(PKEY); if (PERSONAS.includes(p)) return p; } catch (e) {} return PERSONAS[0]; })();
+  const mine = () => docs.filter(e => (e.persona || PERSONAS[0]) === persona);
+  const put = e => setDoc(doc(db, "progress", e.id), e).catch(() => {});
   let metric = "peso";
   let dev = null; // aparato mostrado
   let msg = "";
@@ -129,7 +134,7 @@ export function initProgreso(ctx) {
 
   function render() {
     const root = $("#progresoBody"); if (!root) return;
-    const all = sorted(data.entries);
+    const all = sorted(mine());
     const devs = [...new Set(all.map(e => e.aparato || "Sin indicar"))];
     if (!dev || !devs.includes(dev)) dev = all.length ? (all[all.length - 1].aparato || "Sin indicar") : null;
     const list = all.filter(e => (e.aparato || "Sin indicar") === dev);
@@ -141,10 +146,11 @@ export function initProgreso(ctx) {
       return `<div class="pg-card"><div class="pg-card-h">${title} <small>${fecha(a.fecha)} → ${fecha(b.fecha)}</small></div><div class="pg-deltas">${rows}</div><p class="pg-read">${escapeHtml(interpret(a, b))}</p></div>`;
     };
     root.innerHTML = `
-      <div class="pg-head"><h2>Progreso${data.name ? ` · ${escapeHtml(data.name)}` : ""}</h2><button class="btn btn-primary" id="pg-add">+ Medición</button></div>
-      <p class="pg-priv">🔒 Los datos se guardan solo en este móvil. No se comparten con nadie.</p>
+      <div class="pg-head"><h2>Progreso</h2><button class="btn btn-primary" id="pg-add">+ Medición</button></div>
+      <div class="pg-chips pg-people">${PERSONAS.map(p => `<button class="pg-chip ${p === persona ? "on" : ""}" data-p="${p}">${p}</button>`).join("")}</div>
+      <p class="pg-priv">👥 Visible para los dos, en cualquier móvil. ${synced ? "" : "Cargando…"}</p>
       ${msg ? `<div class="pg-msg">${escapeHtml(msg)}</div>` : ""}
-      ${!list.length ? `<div class="pg-card"><p class="pg-read">Aún no hay mediciones. Pulsa «+ Medición» y apunta la última que te hicieron (peso, % grasa, masa muscular…). Con dos o más verás la evolución.</p></div>` : `
+      ${!list.length ? `<div class="pg-card"><p class="pg-read">Aún no hay mediciones de ${persona}. Pulsa «+ Medición» y apunta la última que te hicieron (peso, % grasa, masa muscular…). Con dos o más verás la evolución.</p></div>` : `
         <div class="pg-card pg-now"><div class="pg-card-h">Última medición <small>${fecha(last.fecha)}</small></div>
           <div class="pg-big"><b>${fmt(last.peso)}</b> kg</div>
           <div class="pg-deltas">${METRICS.filter(m => last[m.id] != null && m.id !== "peso").map(m => `<span>${m.label} <b>${fmt(last[m.id], m.dec)}${m.unit ? " " + m.unit : ""}</b></span>`).join("")}</div></div>
@@ -154,10 +160,11 @@ export function initProgreso(ctx) {
         ${stat("Desde la anterior", prev, last)}${stat("Desde la primera", first, last)}
         <div class="pg-card"><div class="pg-card-h">Historial</div>${list.slice().reverse().map(e => `<button class="pg-row" data-id="${e.id}"><span class="pg-row-d">${fecha(e.fecha)}</span><span class="pg-row-v">${fmt(e.peso)} kg${e.grasaPct != null ? ` · ${fmt(e.grasaPct)} % grasa` : ""}${e.musculoKg != null ? ` · ${fmt(e.musculoKg)} kg músculo` : ""}</span><span class="plan-chev">›</span></button>`).join("")}</div>`}
       <div class="pg-card"><div class="pg-card-h">Datos</div>
-        <p class="pg-read">Se guardan en este navegador. Si borras los datos del navegador o desinstalas la app se pierden: haz una copia de vez en cuando.</p>
+        <p class="pg-read">Las mediciones se guardan en la nube de Despensa y las ven los dos. Si alguien borra algo por error, «Guardar copia» te permite recuperarlo.</p>
         <div class="pg-actions"><button class="btn btn-secondary" id="pg-copy" ${list.length ? "" : "disabled"}>📋 Copiar resumen</button><button class="btn btn-secondary" id="pg-exp" ${list.length ? "" : "disabled"}>⬇️ Guardar copia</button><button class="btn btn-secondary" id="pg-imp">⬆️ Recuperar copia</button><button class="btn btn-secondary" id="pg-wit">⚖️ Importar de Withings (CSV)</button></div>
         <input type="file" id="pg-file" accept="application/json,.json" hidden><input type="file" id="pg-wfile" accept=".csv,text/csv" hidden></div>`;
     $("#pg-add").addEventListener("click", () => openForm(null));
+    $$("#progresoBody [data-p]").forEach(b => b.addEventListener("click", () => { persona = b.dataset.p; dev = null; msg = ""; try { localStorage.setItem(PKEY, persona); } catch (e) {} render(); }));
     $$("#progresoBody [data-dev]").forEach(b => b.addEventListener("click", () => { dev = b.dataset.dev; msg = ""; render(); }));
     $$("#progresoBody [data-m]").forEach(b => b.addEventListener("click", () => { metric = b.dataset.m; msg = ""; render(); }));
     $$("#progresoBody .pg-row").forEach(b => b.addEventListener("click", () => openForm(b.dataset.id)));
@@ -170,27 +177,27 @@ export function initProgreso(ctx) {
   }
 
   function openForm(id) {
-    const e = id ? data.entries.find(x => x.id === id) : null;
+    const e = id ? docs.find(x => x.id === id) : null;
     const v = k => e && e[k] != null ? String(e[k]).replace(".", ",") : "";
     const inp = (k, label, ph) => `<div class="field"><label>${label}</label><input type="text" inputmode="decimal" id="pf-${k}" value="${v(k)}" placeholder="${ph}" autocomplete="off"></div>`;
     $("#modalRoot").innerHTML = `<div class="overlay" id="ovPF"><div class="sheet">
       <h3>${e ? "Editar medición" : "Nueva medición"}</h3>
-      ${!data.name ? `<div class="field"><label>Tu nombre (para reconocer tus datos)</label><input type="text" id="pf-name" placeholder="Tomás" autocomplete="off"></div>` : ""}
+      <p class="pg-read" style="margin:-6px 0 12px;">Para: <b>${escapeHtml(e ? e.persona || PERSONAS[0] : persona)}</b></p>
       <div class="field"><label>Fecha</label><input type="date" id="pf-fecha" value="${e ? e.fecha : todayStr()}" max="${todayStr()}"></div>
       <div class="field-row">${inp("peso", "Peso (kg)", "82,4")}${inp("grasaPct", "% grasa", "18,5")}</div>
       <div class="field-row">${inp("musculoKg", "Masa muscular (kg)", "36,2")}${inp("aguaPct", "% agua", "57")}</div>
       <div class="field-row">${inp("visceral", "Grasa visceral", "8")}<div class="field"></div></div>
-      <div class="field"><label>Aparato</label><input type="text" id="pf-aparato" list="pf-aparatos" maxlength="40" value="${escapeHtml(e ? e.aparato || "" : (sorted(data.entries).slice(-1)[0]?.aparato || ""))}" placeholder="Báscula Withings, consulta de Laura…" autocomplete="off"><datalist id="pf-aparatos">${[...new Set(["Báscula Withings", "Consulta de Laura", ...data.entries.map(x => x.aparato).filter(Boolean)])].map(x => `<option value="${escapeHtml(x)}">`).join("")}</datalist></div>
+      <div class="field"><label>Aparato</label><input type="text" id="pf-aparato" list="pf-aparatos" maxlength="40" value="${escapeHtml(e ? e.aparato || "" : (sorted(mine()).slice(-1)[0]?.aparato || ""))}" placeholder="Báscula Withings, consulta de Laura…" autocomplete="off"><datalist id="pf-aparatos">${[...new Set(["Báscula Withings", "Consulta de Laura", ...docs.map(x => x.aparato).filter(Boolean)])].map(x => `<option value="${escapeHtml(x)}">`).join("")}</datalist></div>
       <div class="field"><label>Nota (opcional)</label><input type="text" id="pf-nota" maxlength="140" value="${e ? escapeHtml(e.nota || "") : ""}" placeholder="Ayunas, tras entrenar, otro aparato…" autocomplete="off"></div>
       <p class="pg-err" id="pf-err" hidden></p>
       <div class="sheet-actions">${e ? `<button class="btn btn-secondary" id="pf-del" style="color:var(--danger);">Eliminar</button>` : `<button class="btn btn-secondary" id="pf-cancel">Cancelar</button>`}<button class="btn btn-primary" id="pf-ok">Guardar</button></div>
     </div></div>`;
     $("#ovPF").addEventListener("click", ev => { if (ev.target.id === "ovPF") closeSheet(); });
     $("#pf-cancel")?.addEventListener("click", closeSheet);
-    $("#pf-del")?.addEventListener("click", () => openConfirm("Eliminar medición", `¿Eliminar la medición del ${fecha(e.fecha)}?`, "Eliminar", () => { data.entries = data.entries.filter(x => x.id !== e.id); save(data); closeSheet(); msg = ""; render(); }, true));
+    $("#pf-del")?.addEventListener("click", () => openConfirm("Eliminar medición", `¿Eliminar la medición del ${fecha(e.fecha)}?`, "Eliminar", () => { deleteDoc(doc(db, "progress", e.id)).catch(() => {}); closeSheet(); msg = ""; render(); }, true));
     $("#pf-ok").addEventListener("click", () => {
       const err = t => { const p = $("#pf-err"); p.textContent = t; p.hidden = false; };
-      const o = { id: e ? e.id : "m" + Date.now().toString(36), fecha: $("#pf-fecha").value };
+      const o = { id: e ? e.id : "m" + Date.now().toString(36), persona: e ? e.persona || PERSONAS[0] : persona, fecha: $("#pf-fecha").value };
       if (!o.fecha) return err("Pon la fecha.");
       for (const k of ["peso", "grasaPct", "musculoKg", "aguaPct", "visceral"]) { const n = num($(`#pf-${k}`).value); if (Number.isNaN(n)) return err("Hay un número que no entiendo. Usa cifras, p. ej. 82,4."); if (n != null && n < 0) return err("No puede haber valores negativos."); o[k] = n; }
       if (o.peso == null) return err("El peso es obligatorio.");
@@ -200,20 +207,16 @@ export function initProgreso(ctx) {
       const nota = $("#pf-nota").value.trim(); if (nota) o.nota = nota;
       const ap = $("#pf-aparato").value.trim(); if (ap) o.aparato = ap;
       dev = ap || "Sin indicar";
-      const nm = $("#pf-name")?.value.trim(); if (nm) data.name = nm;
-      const i = data.entries.findIndex(x => x.id === o.id);
-      if (i >= 0) data.entries[i] = o; else data.entries.push(o);
-      if (!save(data)) return err("No he podido guardar en este navegador (¿modo privado o sin espacio?).");
-      try { navigator.storage?.persist?.(); } catch (er) {}
+      put(o); // Firestore actualiza la lista al instante y sincroniza cuando hay conexión
       closeSheet(); msg = ""; render();
     });
   }
 
   // Resumen en texto para pegarlo en el chat y pedir una lectura de la evolución.
   function summaryText() {
-    const list = sorted(data.entries);
+    const list = sorted(mine());
     const cols = METRICS.filter(m => list.some(e => e[m.id] != null));
-    return `Evolución corporal${data.name ? " de " + data.name : ""} (bioimpedancia; fecha | ${cols.map(m => m.label + (m.unit ? " (" + m.unit + ")" : "")).join(" | ")}):\n` + list.map(e => `${e.fecha} | ${cols.map(m => e[m.id] != null ? fmt(e[m.id], m.dec) : "-").join(" | ")}${e.nota ? "  # " + e.nota : ""}`).join("\n");
+    return `Evolución corporal de ${persona} (bioimpedancia; fecha | ${cols.map(m => m.label + (m.unit ? " (" + m.unit + ")" : "")).join(" | ")}):\n` + list.map(e => `${e.fecha} | ${cols.map(m => e[m.id] != null ? fmt(e[m.id], m.dec) : "-").join(" | ")}${e.nota ? "  # " + e.nota : ""}`).join("\n");
   }
   async function copySummary() {
     const t = summaryText();
@@ -222,7 +225,7 @@ export function initProgreso(ctx) {
     render();
   }
   function exportData() {
-    const blob = new Blob([JSON.stringify({ app: "despensa-progreso", version: 1, ...data }, null, 1)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ app: "despensa-progreso", version: 2, entries: docs }, null, 1)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `progreso-${todayStr()}.json`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     msg = "Copia guardada en tus descargas."; render();
@@ -232,11 +235,11 @@ export function initProgreso(ctx) {
     try {
       const p = JSON.parse(await f.text());
       if (!p || !Array.isArray(p.entries)) throw new Error("no parece una copia de progreso");
-      const clean = p.entries.filter(x => x && typeof x.fecha === "string" && Number.isFinite(x.peso)).map(x => ({ ...x, id: String(x.id || "m" + Math.random().toString(36).slice(2, 8)) }));
-      const byId = new Map(data.entries.map(x => [x.id, x]));
-      let added = 0; clean.forEach(x => { if (!byId.has(x.id)) added++; byId.set(x.id, x); });
-      data.entries = [...byId.values()]; if (!data.name && p.name) data.name = String(p.name);
-      save(data); msg = `Copia recuperada: ${added} ${added === 1 ? "medición nueva" : "mediciones nuevas"}.`;
+      const clean = p.entries.filter(x => x && typeof x.fecha === "string" && Number.isFinite(x.peso)).map(x => ({ ...x, persona: PERSONAS.includes(x.persona) ? x.persona : persona, id: String(x.id || "m" + Math.random().toString(36).slice(2, 8)) }));
+      const have = new Set(docs.map(x => x.id));
+      let added = 0; clean.forEach(x => { if (!have.has(x.id)) added++; });
+      await Promise.all(clean.map(x => setDoc(doc(db, "progress", x.id), x)));
+      msg = `Copia recuperada: ${added} ${added === 1 ? "medición nueva" : "mediciones nuevas"}.`;
     } catch (e) { msg = "No he podido leer el fichero: " + e.message; }
     render();
   }
@@ -245,15 +248,24 @@ export function initProgreso(ctx) {
     const f = ev.target.files[0]; if (!f) return;
     try {
       const r = parseWithingsCsv(await f.text());
-      const have = new Set(data.entries.filter(x => x.aparato === "Báscula Withings").map(x => x.fecha));
-      const nuevas = r.entries.filter(x => !have.has(x.fecha));
-      data.entries.push(...nuevas); save(data); dev = "Báscula Withings";
+      const have = new Set(mine().filter(x => x.aparato === "Báscula Withings").map(x => x.fecha));
+      const nuevas = r.entries.filter(x => !have.has(x.fecha)).map(x => ({ ...x, persona, id: `w-${persona.toLowerCase()}-${x.fecha}` }));
+      await Promise.all(nuevas.map(x => setDoc(doc(db, "progress", x.id), x))); dev = "Báscula Withings";
       const pl = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
       msg = `${nuevas.length === 1 ? "Importada" : "Importadas"} ${pl(nuevas.length, "pesada", "pesadas")} de Withings (${pl(r.entries.length - nuevas.length, "ya estaba", "ya estaban")}${r.skipped ? `, ${pl(r.skipped, "fila sin peso válido ignorada", "filas sin peso válido ignoradas")}` : ""}).` + (r.found.grasa ? "" : " Ese fichero no trae % de grasa: el peso sí.");
     } catch (e) { msg = "No he podido leer el CSV: " + e.message; }
     render();
   }
 
+  // Datos de la v3.13 (solo en el móvil): se suben una vez a la nube compartida y se borran del móvil.
+  try {
+    const old = JSON.parse(localStorage.getItem(LEGACY_KEY) || "null");
+    if (old && Array.isArray(old.entries) && old.entries.length) {
+      const p = /^bea/i.test(old.name || "") ? "Bea" : PERSONAS[0];
+      Promise.all(old.entries.map(e => setDoc(doc(db, "progress", e.id), { ...e, persona: p }))).then(() => localStorage.removeItem(LEGACY_KEY)).catch(() => {});
+    } else if (old) localStorage.removeItem(LEGACY_KEY);
+  } catch (e) {}
+  onSnapshot(collection(db, "progress"), snap => { const a = []; snap.forEach(d => a.push({ id: d.id, ...d.data() })); docs = a; synced = true; render(); });
   render();
   return { render };
 }

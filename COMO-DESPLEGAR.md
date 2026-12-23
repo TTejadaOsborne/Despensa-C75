@@ -646,8 +646,9 @@ Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (cach
 ## v3.13 — Pestaña «Progreso» (peso y composición corporal)
 
 - Nueva pestaña 📈 **Progreso**: peso, % grasa, masa muscular, % agua y grasa visceral. Calcula masa grasa y masa magra, dibuja la evolución y da una lectura orientativa entre mediciones.
-- **Privacidad:** los datos se guardan solo en el `localStorage` del móvil (clave `despensa_progreso_v1`). No pasan por Firestore ni por el repositorio, así que Tomás y Bea ven cada uno lo suyo. Contrapartida: no se sincronizan entre dispositivos y se pierden si se borran los datos del navegador → botones «Guardar copia» / «Recuperar copia» (fichero JSON).
+- **Datos compartidos:** se guardan en Firestore, colección `progress` (una medición por documento, con `persona`: Tomás o Bea). Los dos ven todo desde cualquier móvil; un selector arriba cambia de persona. Las reglas de Firestore son abiertas (ver sección 4): quien conozca el proyecto podría leer estas mediciones. Si algún día se quiere protegerlas, hay que moverlas a la colección protegida `diet` y añadir login.
+- Las mediciones que se guardaron solo en el móvil en la primera versión se suben solas una vez (a «Tomás» salvo que el nombre empiece por «Bea») y se borran del móvil.
 - **Aparato:** cada medición lleva el aparato (báscula Withings, consulta de Laura, la báscula nueva…). Solo se comparan mediciones del mismo aparato.
-- **Withings:** «Importar de Withings (CSV)» lee el `weight.csv` de «Exportar todos los datos de salud» (app Health Mate). Una pesada por día (la primera). La API de Withings no se usa: exige un servidor para guardar el secreto de la aplicación y Despensa no tiene backend.
-- «Copiar resumen» deja en el portapapeles una tabla de texto para pegarla en el chat y comentar la evolución.
-- Caché del service worker: `despensa-v18`.
+- **Withings:** «Importar de Withings (CSV)» lee el `weight.csv` de «Exportar todos los datos de salud» (app Health Mate) y lo asigna a la persona seleccionada. Una pesada por día (la primera). No se usa la API de Withings: exige un servidor para guardar el secreto de la aplicación y Despensa no tiene backend. Apple Salud no se puede leer desde una web/PWA.
+- «Guardar copia» / «Recuperar copia»: fichero JSON con las mediciones de las dos personas. «Copiar resumen»: tabla de texto de la persona seleccionada, para pegarla en el chat.
+- Caché del service worker: `despensa-v19`.
