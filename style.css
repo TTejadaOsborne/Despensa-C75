@@ -1230,3 +1230,35 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
 /* v3.12 — eliminar definitivamente desde «Alternativas quitadas» */
 .plan-hid-del { padding: 9px 12px; background: #fdecea; color: var(--danger, #b3261e); }
 .plan-hid-row { flex-wrap: nowrap; }
+
+/* v3.13 — Progreso corporal */
+#view-progreso { padding: 14px 14px 100px; }
+.pg-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.pg-head h2 { font-size: 20px; }
+.pg-head .btn { padding: 10px 16px; }
+.pg-priv { font-size: 12.5px; color: var(--text-soft); margin: 4px 0 12px; }
+.pg-msg { background: var(--plan-soft); color: var(--plan); border-radius: 12px; padding: 10px 14px; font-size: 13.5px; font-weight: 600; margin-bottom: 12px; }
+.pg-card { background: var(--surface); border-radius: var(--radius-m); box-shadow: var(--shadow); padding: 14px 16px; margin-bottom: 12px; }
+.pg-card-h { font-weight: 700; font-size: 14.5px; margin-bottom: 8px; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.pg-card-h small { font-weight: 500; color: var(--text-soft); font-size: 12px; }
+.pg-big { font-size: 15px; color: var(--text-soft); } .pg-big b { font-size: 34px; color: var(--text); letter-spacing: -0.02em; }
+.pg-deltas { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--text-soft); margin-top: 6px; }
+.pg-deltas b { color: var(--text); }
+.pg-read { font-size: 13.5px; color: var(--text-soft); margin: 8px 0 0; line-height: 1.4; }
+.pg-chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 10px; align-items: center; }
+.pg-chip { flex: 0 0 auto; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.pg-chip.on { background: var(--plan); color: #fff; border-color: var(--plan); }
+.pg-lbl { font-size: 12px; color: var(--text-soft); }
+.pg-warn { font-size: 12px; color: var(--accent); margin: -4px 0 10px; }
+.pg-chart { width: 100%; height: auto; background: var(--surface); border-radius: var(--radius-m); box-shadow: var(--shadow); margin-bottom: 12px; }
+.pg-grid { stroke: var(--border); stroke-width: 1; }
+.pg-ax { font-size: 10px; fill: var(--text-soft); }
+.pg-line { fill: none; stroke: var(--plan); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.pg-dot { fill: var(--surface); stroke: var(--plan); stroke-width: 2.2; }
+.pg-last { font-size: 12px; font-weight: 700; fill: var(--text); }
+.pg-empty { background: var(--surface); border-radius: var(--radius-m); padding: 22px; text-align: center; color: var(--text-soft); margin-bottom: 12px; }
+.pg-row { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: none; font: inherit; color: inherit; text-align: left; padding: 11px 0; border-top: 1px solid var(--border); cursor: pointer; }
+.pg-row:first-of-type { border-top: 0; }
+.pg-row-d { font-weight: 700; font-size: 13px; min-width: 62px; } .pg-row-v { flex: 1; font-size: 13px; color: var(--text-soft); }
+.pg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } .pg-actions .btn { flex: 1 1 auto; padding: 10px 12px; font-size: 13px; }
+.pg-err { color: var(--danger); font-size: 13px; margin: 0 0 8px; }

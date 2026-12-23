@@ -9,6 +9,7 @@ import {
   db, doc, setDoc, onSnapshot, updateDoc, logout
 } from "./firebase-config.js";
 import { initPlan, PLATE_ICON, thumbHtml } from "./plan.js";
+import { initProgreso } from "./progreso.js";
 
 // ---------- Estado local (reflejo de Firestore, actualizado por listeners) ----------
 let products = [];
@@ -87,6 +88,9 @@ const planApi = initPlan({
   onPlanChange: () => renderMenu(),
   setShoppingQtyMany: obj => setDoc(shoppingDocRef, { qty: { ...shoppingQty, ...obj } }, { merge: true })
 });
+
+// Progreso corporal: datos solo en este móvil (localStorage), no pasan por Firestore.
+initProgreso({ $, $$, escapeHtml, closeSheet, openConfirm });
 
 // ---------- Listeners ----------
 listenProducts(items => { products = items; syncFlags.products = true; renderAll(); });

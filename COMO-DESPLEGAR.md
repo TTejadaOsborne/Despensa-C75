@@ -642,3 +642,12 @@ Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (cach
 - **Alternativas quitadas (versión antigua):** en «Cambiar plato» → ☰ → «Quitadas» cada una tiene ↺ Incluir y 🗑 (eliminar para siempre), y hay «Eliminar todas las quitadas».
 - **Ficheros de plan «solo enlazar»:** un plato con `"linkOnly": true` solo actualiza sus alternativas/vínculos, aunque marques «Reemplazar plan y recetas». Sirve para añadir alternativas a un plato sin tocar su receta.
 - Caché del service worker: `despensa-v17`.
+
+## v3.13 — Pestaña «Progreso» (peso y composición corporal)
+
+- Nueva pestaña 📈 **Progreso**: peso, % grasa, masa muscular, % agua y grasa visceral. Calcula masa grasa y masa magra, dibuja la evolución y da una lectura orientativa entre mediciones.
+- **Privacidad:** los datos se guardan solo en el `localStorage` del móvil (clave `despensa_progreso_v1`). No pasan por Firestore ni por el repositorio, así que Tomás y Bea ven cada uno lo suyo. Contrapartida: no se sincronizan entre dispositivos y se pierden si se borran los datos del navegador → botones «Guardar copia» / «Recuperar copia» (fichero JSON).
+- **Aparato:** cada medición lleva el aparato (báscula Withings, consulta de Laura, la báscula nueva…). Solo se comparan mediciones del mismo aparato.
+- **Withings:** «Importar de Withings (CSV)» lee el `weight.csv` de «Exportar todos los datos de salud» (app Health Mate). Una pesada por día (la primera). La API de Withings no se usa: exige un servidor para guardar el secreto de la aplicación y Despensa no tiene backend.
+- «Copiar resumen» deja en el portapapeles una tabla de texto para pegarla en el chat y comentar la evolución.
+- Caché del service worker: `despensa-v18`.
