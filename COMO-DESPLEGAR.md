@@ -627,3 +627,11 @@ Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (cach
 - **No se puede eliminar** una alternativa que esté elegida en el menú de hoy en adelante: avisa con la fecha.
 - Las eliminadas se apuntan en `state/removed`: **recargar el plan con el JSON no las recrea**. El diálogo de carga indica cuántas hay y permite «Permitirlas de nuevo».
 - Caché `despensa-v15`.
+
+## v3.11 — Copiar semana y comidas sin menú
+
+- **Menú ⋯ → 📋 Copiar semana**: eliges semana de origen y de destino (por defecto, la que estás viendo → la siguiente). Dos modos: *solo rellenar huecos vacíos* o *sustituir lo que haya*. Muestra antes cuántas comidas se copian y cuántas se mantienen. Las comidas ya marcadas como hechas en destino **nunca se tocan**, y no se copia el estado «hecho».
+- **🍽️ Sin menú** en cada comida: para cuando comemos fuera o no cocinamos. Quita los platos asignados y deja un comentario opcional («qué comimos o dónde»). La tarjeta pasa a gris con el comentario; ✏️ Comentario lo edita y ↩ Elegir plato la devuelve a normal.
+- Las comidas sin menú no cuentan para la compra, el descuento de inventario ni «Marcar el día como hecho»; «Aplicar el plan a la semana» las respeta; el Resumen de la semana las muestra con 🍽️ y el comentario; se copian con «Copiar semana».
+- Formato en Firestore: `menu/{fecha}.{comida} = {dishes: [], cooked: null, skipped: true, note: "…"}` (compatible con lo anterior).
+- Caché `despensa-v16`.

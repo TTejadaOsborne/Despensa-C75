@@ -248,10 +248,10 @@ function openWeekView() {
             const dateStr = dateStrFor(offset);
             const d = new Date(); d.setDate(d.getDate() + offset);
             const cells = MEAL_SLOTS.map(slot => {
-              const { dishes, cooked } = getSlotData(dateStr, slot.id);
+              const { dishes, cooked, skipped, note } = getSlotData(dateStr, slot.id);
               const names = dishes.map(dishName).filter(Boolean);
-              const label = names.length ? names.join(", ") : "—";
-              return `<div class="week-cell ${cooked ? "cooked" : ""}">${cooked ? "✓ " : ""}${escapeHtml(label)}</div>`;
+              const label = skipped ? `🍽️ ${note || "Sin menú"}` : names.length ? names.join(", ") : "—";
+              return `<div class="week-cell ${cooked ? "cooked" : ""} ${skipped ? "skipped" : ""}">${cooked ? "✓ " : ""}${escapeHtml(label)}</div>`;
             }).join("");
             return `
               <div class="week-row" data-offset="${offset}">
@@ -578,9 +578,9 @@ function emptyState(glyph, title, text) {
 // ==================================================================
 function getSlotData(dateStr, slotId) {
   const raw = (menuByDate[dateStr] || {})[slotId];
-  if (!raw) return { dishes: [], cooked: null };
+  if (!raw) return { dishes: [], cooked: null, skipped: false, note: "" };
   if (Array.isArray(raw)) return { dishes: raw, cooked: null }; // formato anterior (array suelto)
-  if (raw.dishes) return { dishes: raw.dishes, cooked: raw.cooked || null }; // formato actual
+  if (raw.dishes) return { dishes: raw.dishes, cooked: raw.cooked || null, skipped: !!raw.skipped, note: raw.note || "" }; // formato actual
   return { dishes: [raw], cooked: null }; // formato más antiguo (un solo plato)
 }
 
@@ -636,8 +636,22 @@ function renderMenu() {
   let pendingCount = 0;
   const hidden = [];
   MEAL_SLOTS.forEach(slot => {
-    const { dishes, cooked } = getSlotData(dateStr, slot.id);
-    if (slot.optional && !dishes.length && !cooked) { hidden.push(slot); return; }
+    const { dishes, cooked, skipped, note: skipNote } = getSlotData(dateStr, slot.id);
+    if (slot.optional && !dishes.length && !cooked && !skipped) { hidden.push(slot); return; }
+    if (skipped) {
+      cards += `
+      <div class="plan-card is-skipped">
+        <div class="plan-card-head"><span>${slot.label}</span><span class="plan-time skip">🍽️ Sin menú</span></div>
+        <div class="plan-skip-body">
+          <span class="plan-thumb">🍽️</span>
+          <span class="plan-skip-txt"><b>No cocinamos</b>${skipNote ? `<small>${escapeHtml(skipNote)}</small>` : `<small class="muted">Sin comentario</small>`}</span>
+        </div>
+        <div class="plan-card-foot">
+          <button class="plan-add" data-act="skip-edit" data-slot="${slot.id}">✏️ Comentario</button>
+          <button class="plan-add plan-skip" data-act="skip-undo" data-slot="${slot.id}">↩ Elegir plato</button></div>
+      </div>`;
+      return;
+    }
     if (!cooked && dishes.length) pendingCount++;
     const time = planApi.timeOf(slot.id);
     const rows = dishes.map((d, idx) => {
@@ -663,6 +677,7 @@ function renderMenu() {
     } else {
       foot = `<div class="plan-card-foot">
         <button class="plan-add" data-act="add-dish" data-slot="${slot.id}">+ Añadir plato</button>
+        <button class="plan-add plan-skip" data-act="skip-set" data-slot="${slot.id}">🍽️ Sin menú</button>
         ${dishes.length ? `<button class="plan-done" data-act="mark-done" data-slot="${slot.id}">✓ Hecho</button>` : ""}</div>`;
     }
     cards += `
@@ -702,11 +717,119 @@ function renderMenu() {
       case "edit-free": openMealSheet(dateStr, slot, idx, "free"); break;
       case "add-dish": planApi.openAdd(dateStr, slot); break;
       case "mark-done": markDone(dateStr, slot); break;
+      case "skip-set": case "skip-edit": openSkipSheet(dateStr, slot); break;
+      case "skip-undo": setMealSlot(dateStr, slot, { dishes: [], cooked: null }); break;
       case "undo-done": undoDone(dateStr, slot); break;
       case "modify-cooked": modifyCooked(dateStr, slot); break;
       case "day-done": markDayDone(dateStr); break;
     }
   };
+}
+
+// ---------- Comida sin menú (comemos fuera, etc.) ----------
+function openSkipSheet(dateStr, slotId) {
+  const slot = MEAL_SLOTS.find(s => s.id === slotId);
+  const { dishes, skipped, note } = getSlotData(dateStr, slotId);
+  const names = dishes.map(dishName).filter(Boolean);
+  $("#modalRoot").innerHTML = `
+    <div class="overlay" id="ovSk"><div class="sheet">
+      <h3>${skipped ? "Comentario" : "Sin menú"} · ${escapeHtml(slot.label)}</h3>
+      ${names.length ? `<p style="font-size:13.5px;color:var(--text-soft);margin:0 0 12px;">Se quitará de esta comida: ${escapeHtml(names.join(", "))}.</p>` : ""}
+      <div class="field"><label for="sk-note">¿Qué comimos o dónde? (opcional)</label>
+        <input type="text" id="sk-note" maxlength="120" placeholder="p. ej. Restaurante La Tasquita" value="${escapeHtml(note || "")}"></div>
+      <div class="sheet-actions">
+        <button class="btn btn-secondary" id="sk-cancel">Cancelar</button>
+        <button class="btn btn-primary" id="sk-ok">${skipped ? "Guardar" : "Sin menú"}</button>
+      </div>
+    </div></div>`;
+  $("#sk-cancel").addEventListener("click", closeSheet);
+  $("#ovSk").addEventListener("click", e => { if (e.target.id === "ovSk") closeSheet(); });
+  $("#sk-ok").addEventListener("click", async () => {
+    const txt = $("#sk-note").value.trim();
+    closeSheet();
+    await setMealSlot(dateStr, slotId, { dishes: [], cooked: null, skipped: true, note: txt });
+  });
+}
+
+// ---------- Copiar semana ----------
+function openCopyWeek(curMon) {
+  const todayMon = mondayOffsetOf(0);
+  const fmt = off => { const d = new Date(); d.setDate(d.getDate() + off); return `${d.getDate()} ${MONTH_NAMES[d.getMonth()].slice(0, 3)}`; };
+  const opts = [];
+  for (let mon = todayMon - 28; mon <= todayMon + 56; mon += 7) {
+    const n = Math.round((mon - todayMon) / 7);
+    const tag = n === 0 ? " · esta semana" : n === 1 ? " · próxima" : n === -1 ? " · pasada" : "";
+    opts.push({ mon, label: `${fmt(mon)} – ${fmt(mon + 6)}${tag}` });
+  }
+  const optHtml = sel => opts.map(o => `<option value="${o.mon}" ${o.mon === sel ? "selected" : ""}>${escapeHtml(o.label)}</option>`).join("");
+  const fromDef = opts.some(o => o.mon === curMon) ? curMon : todayMon;
+  const toDef = Math.min(fromDef + 7, opts[opts.length - 1].mon);
+  $("#modalRoot").innerHTML = `
+    <div class="overlay" id="ovCp"><div class="sheet">
+      <h3>Copiar semana</h3>
+      <div class="field"><label for="cp-from">Copiar desde</label><select id="cp-from">${optHtml(fromDef)}</select></div>
+      <div class="field"><label for="cp-to">Copiar a</label><select id="cp-to">${optHtml(toDef)}</select></div>
+      <div class="field"><label>Si la semana de destino ya tiene comidas</label>
+        <div class="plan-radio">
+          <label><input type="radio" name="cp-mode" value="fill" checked> Solo rellenar los huecos vacíos</label>
+          <label><input type="radio" name="cp-mode" value="replace"> Sustituir lo que haya</label>
+        </div></div>
+      <div class="cp-preview" id="cp-prev"></div>
+      <div class="sheet-actions">
+        <button class="btn btn-secondary" id="cp-cancel">Cancelar</button>
+        <button class="btn btn-primary" id="cp-ok">Copiar</button>
+      </div>
+    </div></div>`;
+  const plan = () => {
+    const from = Number($("#cp-from").value), to = Number($("#cp-to").value);
+    const mode = document.querySelector('input[name="cp-mode"]:checked').value;
+    const ops = []; let skippedDone = 0, kept = 0, copied = 0, cleared = 0;
+    if (from === to) return { from, to, mode, ops, same: true, copied, kept, skippedDone, cleared };
+    for (let i = 0; i < 7; i++) {
+      const src = dateStrFor(from + i), dst = dateStrFor(to + i);
+      MEAL_SLOTS.forEach(slot => {
+        const a = getSlotData(src, slot.id), b = getSlotData(dst, slot.id);
+        const aHas = a.dishes.length > 0 || a.skipped, bHas = b.dishes.length > 0 || b.skipped || !!b.cooked;
+        if (b.cooked) { if (aHas) skippedDone++; return; }
+        if (!aHas) {
+          if (mode === "replace" && bHas) { ops.push({ dst, slot: slot.id, value: null }); cleared++; }
+          return;
+        }
+        if (bHas && mode === "fill") { kept++; return; }
+        const value = JSON.parse(JSON.stringify(a.skipped ? { dishes: [], cooked: null, skipped: true, note: a.note } : { dishes: a.dishes, cooked: null }));
+        ops.push({ dst, slot: slot.id, value }); copied++;
+      });
+    }
+    return { from, to, mode, ops, same: false, copied, kept, skippedDone, cleared };
+  };
+  const refresh = () => {
+    const r = plan();
+    const parts = [];
+    if (r.same) parts.push("Elige dos semanas distintas.");
+    else {
+      parts.push(`<b>${r.copied}</b> comida${r.copied === 1 ? "" : "s"} a copiar`);
+      if (r.kept) parts.push(r.kept === 1 ? "1 ya tenía menú y se mantiene" : `${r.kept} ya tenían menú y se mantienen`);
+      if (r.cleared) parts.push(r.cleared === 1 ? "1 se vaciará (en origen no hay nada)" : `${r.cleared} se vaciarán (en origen no hay nada)`);
+      if (r.skippedDone) parts.push(r.skippedDone === 1 ? "1 no se toca porque ya está hecha" : `${r.skippedDone} no se tocan porque ya están hechas`);
+    }
+    $("#cp-prev").innerHTML = parts.join(" · ");
+    $("#cp-ok").disabled = r.same || !r.ops.length;
+  };
+  $("#cp-from").addEventListener("change", refresh);
+  $("#cp-to").addEventListener("change", refresh);
+  document.querySelectorAll('input[name="cp-mode"]').forEach(x => x.addEventListener("change", refresh));
+  $("#cp-cancel").addEventListener("click", closeSheet);
+  $("#ovCp").addEventListener("click", e => { if (e.target.id === "ovCp") closeSheet(); });
+  $("#cp-ok").addEventListener("click", async () => {
+    const r = plan();
+    if (r.same || !r.ops.length) return;
+    $("#cp-ok").disabled = true;
+    await Promise.all(r.ops.map(o => setMealSlot(o.dst, o.slot, o.value)));
+    closeSheet();
+    selectedDayOffset = r.to;
+    renderMenu();
+  });
+  refresh();
 }
 
 function openMenuMore() {
@@ -720,6 +843,7 @@ function openMenuMore() {
     <div class="overlay" id="ovM"><div class="sheet">
       <h3>Menú</h3>
       ${item("mm-apply", "📅", `Aplicar el plan a ${wk.lower}`, "Rellena de lunes a domingo con el plan base")}
+      ${item("mm-copy", "📋", "Copiar semana", "Pasa el menú de una semana a otra")}
       ${item("mm-week", "🗓️", "Resumen de la semana", "Todas las comidas de un vistazo")}
       ${item("mm-base", "🥗", "Ver plan base (Día 1–7)", "La plantilla original, para consultarla o ajustarla")}
       ${item("mm-portions", "👥", "Raciones", "Cuánto come cada uno: Tomás y Bea")}
@@ -731,6 +855,7 @@ function openMenuMore() {
   $("#mm-close").addEventListener("click", closeSheet);
   $("#ovM").addEventListener("click", e => { if (e.target.id === "ovM") closeSheet(); });
   $("#mm-apply").addEventListener("click", () => planApi.openApply(weekDates(mon), wk.lower));
+  $("#mm-copy").addEventListener("click", () => openCopyWeek(mon));
   $("#mm-week").addEventListener("click", openWeekView);
   $("#mm-base").addEventListener("click", () => planApi.openBase(1));
   $("#mm-portions").addEventListener("click", () => planApi.openPortions());

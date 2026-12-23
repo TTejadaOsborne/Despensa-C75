@@ -942,7 +942,7 @@ export function initPlan(ctx) {
         const d = dayData(((i - dow + 7) % 7) + 1);
         if (!d) continue;
         for (const [slot, ids] of Object.entries(d.slots || {})) {
-          if (!ids.length || ctx.getSlotData(dates[i], slot).cooked) continue;
+          if (!ids.length || ctx.getSlotData(dates[i], slot).cooked || ctx.getSlotData(dates[i], slot).skipped) continue;
           if (fillOnly && ctx.getDishes(dates[i], slot).length) continue;
           writes.push(ctx.saveDishes(dates[i], slot, ids.map(id => ({ recipeId: id, recipeName: recipeById(id)?.name || "" }))));
         }

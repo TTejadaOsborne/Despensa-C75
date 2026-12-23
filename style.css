@@ -1210,3 +1210,19 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
 .plan-swipe-del { position: absolute; top: 0; bottom: 0; right: 0; width: var(--w, 0px); min-width: 0; padding: 0; border: 0; background: #E5484D; color: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; opacity: 0; cursor: pointer; }
 .plan-swipe.swiping .plan-swipe-del { opacity: 1; }
 .plan-swipe-del svg { flex: 0 0 auto; transform: scale(calc(.45 + var(--p, 0) * .55)); transition: transform .08s linear; }
+
+/* v3.11: comida sin menú + copiar semana */
+.plan-card.is-skipped { background: #F4F6F7; }
+.plan-time.skip { color: #6B7C84; }
+.plan-skip-body { display: flex; align-items: center; gap: 12px; padding: 12px 18px 4px; }
+.plan-skip-body .plan-thumb { background: #E6EBED; }
+.plan-skip-txt { display: flex; flex-direction: column; min-width: 0; font-size: 15px; }
+.plan-skip-txt small { font-size: 13px; color: #55656D; overflow-wrap: anywhere; }
+.plan-skip-txt small.muted { color: #9AA8AE; }
+.plan-card-foot .plan-add.plan-skip { padding: 12px 6px; }
+.plan-card-foot { flex-wrap: wrap; }
+.week-cell.skipped { color: #6B7C84; font-style: italic; }
+.plan-radio { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.plan-radio label { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: 14px; }
+.cp-preview { font-size: 13px; color: var(--text-soft); margin: 2px 0 14px; min-height: 18px; line-height: 1.4; }
+.btn:disabled { opacity: .45; }
