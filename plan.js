@@ -713,21 +713,32 @@ export function initPlan(ctx) {
     if (state.scroll) $("#ps-scroll").scrollTop = state.scroll;
   }
 
-  // Alternativas quitadas de este plato: se pueden volver a incluir.
+  // Alternativas quitadas de este plato (de versiones anteriores): se pueden volver a incluir o eliminar para siempre.
   function showHiddenAlts(t, slot, idx, state = {}, ret) {
     const cur = idsOf(t, slot)[idx];
     const hid = () => altsOf(cur, t, slot, idx, true).map(recipeById).filter(r => r?.hidden).sort((a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" }));
-    const rows = () => hid().map(r => `<div class="plan-opt plan-hid-row">${thumbHtml(r)}<span class="plan-dish-name">${escapeHtml(r.name)}</span><button class="plan-back-in" data-un="${r.id}">↺ Incluir</button></div>`).join("");
+    const rows = () => hid().map(r => `<div class="plan-opt plan-hid-row">${thumbHtml(r)}<span class="plan-dish-name">${escapeHtml(r.name)}</span><button class="plan-back-in" data-un="${r.id}">↺ Incluir</button><button class="plan-back-in plan-hid-del" data-rm="${r.id}" aria-label="Eliminar definitivamente">🗑</button></div>`).join("");
     openScreen({
       title: "Alternativas quitadas",
-      body: `<div class="plan-list" id="sw-list">${rows()}</div>`,
+      body: `<div class="plan-cap">↺ la devuelve a la lista · 🗑 la elimina para siempre</div><div class="plan-list" id="sw-list">${rows()}</div>
+             <button class="plan-cta soft plan-hid-all" id="hid-all" style="margin-top:12px;">🗑 Eliminar todas las quitadas</button>`,
       onBack: () => showAlts(t, slot, idx, state, ret)
     });
+    const after = () => { if (!$("#sw-list .plan-opt")) showAlts(t, slot, idx, state, ret); };
     $$("#sw-list [data-un]").forEach(b => b.addEventListener("click", () => {
       setHidden(b.dataset.un, false);
-      b.closest(".plan-opt").remove();
-      if (!$("#sw-list .plan-opt")) showAlts(t, slot, idx, state, ret);
+      b.closest(".plan-opt").remove(); after();
     }));
+    $$("#sw-list [data-rm]").forEach(b => b.addEventListener("click", () => {
+      const id = b.dataset.rm;
+      if (usedOn(id).length) { b.textContent = "En el menú"; return; } // elegida en el menú: no se borra para no dejarlo roto
+      deleteAlternative(id); b.closest(".plan-opt").remove(); after();
+    }));
+    $("#hid-all")?.addEventListener("click", () => {
+      const list = hid().filter(r => !usedOn(r.id).length);
+      if (!list.length) return;
+      openConfirm("Eliminar todas las quitadas", `Se eliminarán para siempre ${list.length} alternativa${list.length === 1 ? "" : "s"}. No se podrán recuperar.`, "Eliminar", () => { list.forEach(r => deleteAlternative(r.id)); closeSheet(); showAlts(t, slot, idx, state, ret); });
+    });
   }
 
   function bindPills(t, slot, idx, ret, backState) {
@@ -1121,12 +1132,10 @@ export function initPlan(ctx) {
       $("#modalRoot").innerHTML = `
         <div class="overlay" id="ovIM"><div class="sheet plan-sheet">
           <h3 class="plan-title">Cargar plan</h3>${body}
-          ${removedIds.length ? `<p class="plan-soft" id="im-gone">${removedIds.length} alternativa${removedIds.length === 1 ? "" : "s"} eliminada${removedIds.length === 1 ? "" : "s"} no se volver${removedIds.length === 1 ? "á" : "án"} a cargar. <a href="#" id="im-regain">Permitirlas de nuevo</a></p>` : ""}
           <div class="sheet-actions" style="margin-top:12px;"><button class="btn btn-secondary" id="im-cancel">Cancelar</button>${data ? `<button class="btn btn-primary" id="im-ok">Cargar plan</button>` : ""}</div>
         </div></div>`;
       $("#ovIM").addEventListener("click", e => { if (e.target.id === "ovIM") closeSheet(); });
       $("#im-cancel").addEventListener("click", closeSheet);
-      $("#im-regain")?.addEventListener("click", e => { e.preventDefault(); removedIds = []; setDoc(removedRef, { ids: [] }).catch(() => {}); $("#im-gone").textContent = "Las alternativas eliminadas volverán a cargarse con el plan."; });
       $("#im-file")?.addEventListener("change", async e => {
         try {
           const parsed = JSON.parse(await e.target.files[0].text());
@@ -1195,7 +1204,7 @@ export function initPlan(ctx) {
       for (const d of data.dishes) {
         const ex = existing.find(r => r.id === d.id);
         const fill = ex && !(ex.ingredients || []).length && d.ingredients.length;
-        if (ex && !overwrite && !fill) {
+        if (ex && (d.linkOnly || (!overwrite && !fill))) {
           const link = {};
           if (d.alternatives) link.alternatives = d.alternatives;
           if (d.altFor) link.altFor = d.altFor;

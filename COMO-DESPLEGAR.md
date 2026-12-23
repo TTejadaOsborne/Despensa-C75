@@ -635,3 +635,10 @@ Archivos: `app.js`, `plan.js`, `data.js`, `style.css`, `service-worker.js` (cach
 - Las comidas sin menú no cuentan para la compra, el descuento de inventario ni «Marcar el día como hecho»; «Aplicar el plan a la semana» las respeta; el Resumen de la semana las muestra con 🍽️ y el comentario; se copian con «Copiar semana».
 - Formato en Firestore: `menu/{fecha}.{comida} = {dishes: [], cooked: null, skipped: true, note: "…"}` (compatible con lo anterior).
 - Caché `despensa-v16`.
+
+## v3.12 — Eliminar definitivamente y cargar alternativas sueltas
+
+- **Eliminar:** deslizar una alternativa a la izquierda y pulsar la papelera la borra del todo. Ya no hay ninguna lista visible de «eliminadas» ni el enlace «Permitirlas de nuevo» en la pantalla de carga. Internamente se sigue apuntando el id en `state/removed` (invisible) para que volver a cargar un plan no la recree.
+- **Alternativas quitadas (versión antigua):** en «Cambiar plato» → ☰ → «Quitadas» cada una tiene ↺ Incluir y 🗑 (eliminar para siempre), y hay «Eliminar todas las quitadas».
+- **Ficheros de plan «solo enlazar»:** un plato con `"linkOnly": true` solo actualiza sus alternativas/vínculos, aunque marques «Reemplazar plan y recetas». Sirve para añadir alternativas a un plato sin tocar su receta.
+- Caché del service worker: `despensa-v17`.

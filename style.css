@@ -1226,3 +1226,7 @@ textarea.plan-edit-in { resize: vertical; line-height: 1.45; }
 .plan-radio label { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-size: 14px; }
 .cp-preview { font-size: 13px; color: var(--text-soft); margin: 2px 0 14px; min-height: 18px; line-height: 1.4; }
 .btn:disabled { opacity: .45; }
+
+/* v3.12 — eliminar definitivamente desde «Alternativas quitadas» */
+.plan-hid-del { padding: 9px 12px; background: #fdecea; color: var(--danger, #b3261e); }
+.plan-hid-row { flex-wrap: nowrap; }
